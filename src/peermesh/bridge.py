@@ -88,6 +88,7 @@ HOLD_FILE = "hold"
 MAX_LINK_LOG = 256 * 1024
 SESSION_DOCUMENT = "AWS-StartInteractiveCommand"
 REMOTE_PATH = "/usr/local/bin:/usr/bin:/bin"
+OOM_RESET = "echo 0 >/proc/self/oom_score_adj 2>/dev/null; "
 SERVE_SOCKET = "serve.sock"
 TMUX_SESSION = "peermesh-bridge"
 # macOS allows 104 bytes for a Unix socket path, and Linux allows 108.
@@ -663,14 +664,16 @@ def _remote(host: str) -> dict[str, Any]:
 
 def _remote_command(host: str) -> str:
     """The command that answers on the other machine. A Session Manager login there has neither
-    the user nor the paths of the service, so the command names them."""
+    the user nor the paths of the service, so the command names them. It first sets its OOM score
+    back to the default: that machine can protect its SSM agent from the OOM killer, and the
+    command would otherwise inherit that protection."""
     remote = _remote(host)
     words = ["env", f"PATH={REMOTE_PATH}", f"PEERMESH_HOME={remote['home']}"]
     words += [remote.get("peers", "peers"), "bridge", "dial", "--peer-host", remote["label"]]
     words += ["--tmux-socket", remote["tmux"]]
     if remote.get("run_as"):
         words = ["sudo", "-n", "runuser", "-u", remote["run_as"], "--", *words]
-    return shlex.join(words)
+    return OOM_RESET + shlex.join(words)
 
 
 def _connect_command(host: str) -> list[str]:
