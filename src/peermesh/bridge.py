@@ -88,7 +88,7 @@ HOLD_FILE = "hold"
 MAX_LINK_LOG = 256 * 1024
 SESSION_DOCUMENT = "AWS-StartInteractiveCommand"
 REMOTE_PATH = "/usr/local/bin:/usr/bin:/bin"
-OOM_RESET = "echo 0 >/proc/self/oom_score_adj 2>/dev/null; "
+OOM_RESET = "echo 0 2>/dev/null >/proc/self/oom_score_adj; "
 SERVE_SOCKET = "serve.sock"
 TMUX_SESSION = "peermesh-bridge"
 # macOS allows 104 bytes for a Unix socket path, and Linux allows 108.

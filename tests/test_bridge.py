@@ -897,7 +897,7 @@ def test_the_connect_command_is_an_interactive_session_with_a_quoted_remote_comm
     assert command[command.index("--document-name") + 1] == "AWS-StartInteractiveCommand"
     [remote] = json.loads(command[-1])["command"]
     assert remote == (
-        "echo 0 >/proc/self/oom_score_adj 2>/dev/null; "
+        "echo 0 2>/dev/null >/proc/self/oom_score_adj; "
         f"sudo -n runuser -u agent -- env PATH={bridge.REMOTE_PATH} 'PEERMESH_HOME=/w/a b' "
         "peers bridge dial --peer-host laptop --tmux-socket '/run/x;y'"
     )
