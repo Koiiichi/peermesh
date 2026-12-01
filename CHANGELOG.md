@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- The bridge's command on the other machine first sets its OOM score back to the default. That machine can protect its SSM agent from the kernel's OOM killer, and a command that the agent starts inherits that protection.
+
 ## 0.5.10 — 2026-12-01
 
 A peer message no longer stops a Claude Code session that waits for its user at a permission prompt or a question. Urgent requests to Claude Code no longer interrupt a running turn: they arrive at the next tool call.
