@@ -4,7 +4,7 @@
 
 ### Fixed
 
-- A message to a Claude Code session that waits for its user at a permission prompt or a question now waits in peermesh's inbox until the user answers, and the sender's result says so. An urgent request went to Claude's socket with the `now` priority, which cancels the open tool call as if the user had rejected it, and the session stopped. On a bridge, the machine that runs the session decides this, so update peermesh on that machine.
+- A message to a Claude Code session that waits for its user at a permission prompt or a question now waits in peermesh's inbox until the user answers, and the sender's result says so. An urgent request went to Claude's socket with the `now` priority, which cancels the open tool call as if the user had rejected it, and the session stopped. An urgent request also uses the `now` priority only when Claude Code shows the session in a running turn, right before the write. On a bridge, the machine that runs the session decides this, so update peermesh on that machine.
 
 ## 0.5.9 — 2026-11-23
 
