@@ -9,7 +9,7 @@ A peer message no longer stops a Claude Code session that waits for its user at 
 1. Pull: `git pull`. The hooks, the Codex rule and the `AGENTS.md` block are the same as in 0.5.9, so you don't need to run `peers install`, and Codex does not ask you to trust the hooks again.
 2. If you use the Codex plugin, run `codex plugin add peermesh@peermesh` to show the new version; its hooks and tools are unchanged.
 3. Nothing else for a running session: each peermesh tool call and hook runs this version from its next call.
-4. If you use the bridge, update peermesh on the machine that runs the sessions, because that machine decides how a bridged message arrives. Its bridge process keeps the old code until the bridge restarts: run `peers bridge off` and `peers bridge on <host>` from a terminal on the machine where you set up the bridge, while `peers bridge status` shows 0 waiting. `off` marks each waiting message as undelivered.
+4. If you use the bridge, update peermesh on the machine that runs the sessions, because that machine decides how a bridged message arrives. Its bridge process keeps the old code until the bridge restarts. From a terminal on the machine where you set up the bridge, run `peers bridge off`, then `peers bridge on <host>` for each host that was on. `off` stops the bridge to every host and marks each message that still waits for one as undelivered, so run it while no session sends to a remote peer and `peers bridge status` shows 0 waiting for every host.
 
 ### Changed
 
