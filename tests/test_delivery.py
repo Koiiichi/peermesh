@@ -114,7 +114,13 @@ def test_urgent_request_routes(world: World) -> None:
         world.peers["a"], "claude-b", "Stop: wrong branch.", "request", "now"
     )
     [codex] = world.mesh.send(world.peers["a"], "codex-x", "Stop: wrong branch.", "request", "now")
-    assert claude.status == "delivered" and codex.status == "pending"
+    # Claude Code's interrupt cancels an open prompt, so a busy Claude session gets an urgent
+    # request at its next tool call, as any request.
+    assert claude.status == "pending" and codex.status == "pending"
+    assert world.claude.calls == []
+    world.put("b", status="idle")
+    [wake] = world.mesh.send(world.peers["a"], "claude-b", "Stop: wrong branch.", "request", "now")
+    assert wake.status == "delivered" and len(world.claude.calls) == 1
     world.put("x", host="daemon")
     [steer] = world.mesh.send(world.peers["b"], "codex-x", "Stop now.", "request", "now")
     assert steer.status == "delivered" and len(world.codex.calls) == 1

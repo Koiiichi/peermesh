@@ -833,23 +833,25 @@ def _wants_inbox(target: Peer, msg: Message) -> bool:
 
     A busy target gets the message at its next tool call. An idle target gets information at
     its next prompt, so information never opens a new turn. A request to an idle target starts
-    a turn through the native path. An urgent request uses the native path, except on a busy
-    Codex session that cannot be steered, where the next tool call is the fastest way in. A
-    Claude session that waits at a prompt gets each message from a hook after the prompt.
+    a turn through the native path. An urgent request to Codex uses the native path, except on
+    a busy session that cannot be steered, where the next tool call is the fastest way in. An
+    urgent request to Claude follows the rules of a request, because Claude Code has no
+    interrupt that spares an open prompt. A Claude session that waits at a prompt gets each
+    message from a hook after the prompt.
     """
     if target.status == "paused" or _waits_at_prompt(target):
         return True
     if "inbox" not in target.capabilities:
         return False
-    if msg.urgency == "now":
-        return target.runtime == "codex" and target.host != "daemon" and target.status == "busy"
+    if msg.urgency == "now" and target.runtime == "codex":
+        return target.host != "daemon" and target.status == "busy"
     return target.status == "busy" or msg.kind == "info"
 
 
 def _waits_at_prompt(target: Peer) -> bool:
     """True when Claude Code shows that the session waits for its user, at a permission prompt or
-    a question. A message with priority "now" on its socket cancels the open tool call, as if
-    the user rejected it, so no message goes there."""
+    a question. A message on its socket waits in Claude Code's own queue, where peermesh cannot
+    see it, so the message waits in the inbox for a hook after the prompt."""
     if target.runtime != "claude" or target.remote_host or target.status == "paused":
         return False
     data = claude_session(target.pid)

@@ -100,8 +100,8 @@ With `peers install`, Codex gets the commands, which the sandbox rule lets run. 
 | idle, information | waits; injected at the next prompt or tool call, so it never opens a new turn | the same |
 | idle, request, handoff, review or reply | the socket write starts a turn | `codex queue` starts a turn |
 | turn ends with messages waiting | information keeps waiting; a request continues the turn once | the same |
-| busy, `--urgent` request | sent with Claude's `now` priority | `turn/steer` when the shared app-server daemon hosts the thread, else injected at the next tool call. codex-cli 0.162 hosts terminal sessions on the daemon; the Codex app and the IDE extensions run a private app-server |
-| waiting at a permission prompt or a question | each message waits, also an urgent one, and is injected after the user answers. A message with Claude's `now` priority at that moment cancels the open tool call | not applicable |
+| busy, `--urgent` request | injected at the next tool call, as any request: Claude Code's interrupt would also cancel an open permission prompt or question | `turn/steer` when the shared app-server daemon hosts the thread, else injected at the next tool call. codex-cli 0.162 hosts terminal sessions on the daemon; the Codex app and the IDE extensions run a private app-server |
+| waiting at a permission prompt or a question | each message waits, also an urgent one, and is injected after the user answers | not applicable |
 | paused by the Claude app | waits; injected at the next prompt after the app runs the session again | not applicable |
 | gone | refused; the stale record is removed | refused when its process is gone or its thread is archived; the record is removed |
 

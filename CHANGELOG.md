@@ -2,9 +2,13 @@
 
 ## Unreleased
 
+### Changed
+
+- An urgent request to a busy Claude Code session arrives at its next tool call, as any request does, and Claude Code sessions no longer list `urgent_interrupt` in their capabilities. peermesh used Claude Code's `now` priority, which also cancels an open permission prompt or question as if the user had rejected it, and no check before the write can rule an open prompt out. Urgent requests to Codex are unchanged.
+
 ### Fixed
 
-- A message to a Claude Code session that waits for its user at a permission prompt or a question now waits in peermesh's inbox until the user answers, and the sender's result says so. An urgent request went to Claude's socket with the `now` priority, which cancels the open tool call as if the user had rejected it, and the session stopped. An urgent request also uses the `now` priority only when Claude Code shows the session in a running turn, right before the write. On a bridge, the machine that runs the session decides this, so update peermesh on that machine.
+- A message to a Claude Code session that waits for its user at a permission prompt or a question waits in peermesh's inbox until the user answers, and the sender's result says so. An urgent request cancelled the open tool call, and the session stopped. On a bridge, the machine that runs the session decides this, so update peermesh on that machine.
 
 ## 0.5.9 — 2026-11-23
 

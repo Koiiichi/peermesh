@@ -141,7 +141,6 @@ def detect(
                 "This Claude Code session has no inbox socket. "
                 "Use Claude Code 2.1.224 or later on macOS or Linux."
             )
-        capabilities.append("urgent_interrupt")
         host_session = native.get("hostSessionId")
     else:
         host_session = None

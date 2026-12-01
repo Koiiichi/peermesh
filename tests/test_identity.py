@@ -66,6 +66,8 @@ def test_detect_claude_prefers_own_session_record() -> None:
     env = {"CLAUDE_CODE_MESSAGING_SOCKET": "/tmp/inherited.sock"}
     peer = identity.detect("claude", "C", os.getcwd(), env, host_pid=os.getpid())
     assert peer.endpoint == "/tmp/own.sock"
+    # Claude Code's interrupt also cancels an open prompt, so peermesh does not use it.
+    assert "urgent_interrupt" not in peer.capabilities
 
 
 def test_codex_app_server_without_daemon_is_not_steerable(monkeypatch: pytest.MonkeyPatch) -> None:

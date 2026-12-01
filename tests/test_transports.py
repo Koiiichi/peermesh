@@ -142,24 +142,19 @@ def _socket_frame(urgency: str, claude_status: str | None) -> dict[str, Any]:
 
 
 def test_claude_socket_frame() -> None:
-    frame = _socket_frame("now", "busy")
+    frame = _socket_frame("normal", None)
     assert "token" not in json.dumps(frame)
     assert frame == {
         "type": "user",
         "message": {"role": "user", "content": "RENDERED"},
-        "priority": "now",
+        "priority": "next",
         "msg_id": frame["msg_id"],
     }
 
 
-@pytest.mark.parametrize(
-    ("urgency", "claude_status"),
-    [("now", "waiting"), ("now", "idle"), ("now", None), ("normal", "busy")],
-)
-def test_the_now_priority_needs_a_session_that_claude_shows_busy(
-    urgency: str, claude_status: str | None
-) -> None:
-    assert _socket_frame(urgency, claude_status)["priority"] == "next"
+@pytest.mark.parametrize("claude_status", ["busy", "waiting", "idle", None])
+def test_an_urgent_message_never_gets_the_now_priority(claude_status: str | None) -> None:
+    assert _socket_frame("now", claude_status)["priority"] == "next"
 
 
 def test_claude_socket_missing_is_offline(make_peer: Callable[..., Peer]) -> None:
