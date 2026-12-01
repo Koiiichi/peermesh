@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- A message to a Claude Code session that waits for its user at a permission prompt or a question now waits in peermesh's inbox until the user answers, and the sender's result says so. An urgent request went to Claude's socket with the `now` priority, which cancels the open tool call as if the user had rejected it, and the session stopped. On a bridge, the machine that runs the session decides this, so update peermesh on that machine.
+
 ## 0.5.9 — 2026-11-23
 
 An owner switch lets the next agent session bring the bridge back after this machine restarts, and `peers bridge off` now stays off until you turn the bridge on again.

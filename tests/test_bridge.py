@@ -320,6 +320,23 @@ def test_a_message_from_the_other_machine_reads_as_peer_text_with_its_host(
     assert item.record["from"] == OTHER_ID
 
 
+def test_an_urgent_request_from_the_other_machine_waits_for_a_session_at_a_prompt(
+    me: Peer, make_peer: Callable[..., Peer]
+) -> None:
+    fake = FakeTransport()
+    mesh = Mesh(Registry(), Ledger(), {"claude": fake, "codex": fake})
+    waiting = make_peer(id="claude:w", name="local-w", status="idle")
+    mesh.registry.put(waiting)
+    sessions = paths.ensure_private_dir(paths.claude_dir() / "sessions")
+    (sessions / f"{waiting.pid}.json").write_text(json.dumps({"status": "waiting"}))
+    wire = _wire(kind="request") | {"to": waiting.id, "urgency": "now"}
+    result = mesh.ingest(_sender(), wire)
+    assert result.status == "pending" and result.note == service.PROMPT_NOTE
+    assert fake.sent == []
+    [item] = mesh.inbox.waiting(waiting.id)
+    assert item.id == wire["id"]
+
+
 def test_a_reply_goes_back_over_the_bridge(mesh: Mesh, me: Peer) -> None:
     _show()
     mesh.ingest(_sender(), _wire(kind="request"))

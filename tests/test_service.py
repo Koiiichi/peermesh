@@ -279,6 +279,60 @@ def test_busy_target_reports_queued(world: World) -> None:
     assert world.mesh.send(world.peers["ca"], "codex-a", "when free: rebase")[0].status == "queued"
 
 
+def _waiting(peer: Peer, *, changed: float | None) -> None:
+    """Write what Claude Code shows for a session at a permission prompt or a question."""
+    sessions = paths.ensure_private_dir(paths.claude_dir() / "sessions")
+    record: dict[str, object] = {"status": "waiting"}
+    if changed is not None:
+        record["statusUpdatedAt"] = int(changed * 1000)
+    (sessions / f"{peer.pid}.json").write_text(json.dumps(record))
+
+
+@pytest.mark.parametrize(
+    ("kind", "urgency"), [("request", "normal"), ("request", "now"), ("info", "normal")]
+)
+def test_a_session_at_a_prompt_gets_each_message_from_a_hook(
+    world: World, kind: str, urgency: str
+) -> None:
+    target = world.peers["cb"]
+    target.capabilities = ["inbox"]
+    world.mesh.registry.put(target)
+    _waiting(target, changed=world.now[0] + 5)
+    [res] = world.mesh.send(world.peers["ca"], "claude-b", "Tests pass.", kind, urgency=urgency)
+    assert res.status == "pending" and res.note == service.PROMPT_NOTE
+    assert world.claude.calls == []
+    [held] = world.mesh.inbox.waiting("claude:B")
+    assert held.id == res.msg_id
+
+
+def test_a_session_at_a_prompt_without_the_post_tool_hook_still_holds(world: World) -> None:
+    _waiting(world.peers["cb"], changed=None)
+    [res] = world.mesh.send(world.peers["ca"], "claude-b", "Tests pass.", "request", urgency="now")
+    assert res.status == "pending" and world.claude.calls == []
+
+
+def test_a_prompt_that_a_hook_event_followed_does_not_hold(world: World) -> None:
+    target = world.peers["cb"]
+    target.capabilities, target.last_seen = ["inbox"], world.now[0]
+    world.mesh.registry.put(target)
+    _waiting(target, changed=world.now[0] - 60)
+    [res] = world.mesh.send(world.peers["ca"], "claude-b", "Tests pass.", "request")
+    assert res.status == "delivered" and len(world.claude.calls) == 1
+
+
+def test_an_idle_session_still_gets_a_request_at_once(world: World) -> None:
+    sessions = paths.ensure_private_dir(paths.claude_dir() / "sessions")
+    (sessions / f"{world.peers['cb'].pid}.json").write_text(json.dumps({"status": "idle"}))
+    [res] = world.mesh.send(world.peers["ca"], "claude-b", "Tests pass.", "request")
+    assert res.status == "delivered" and len(world.claude.calls) == 1
+
+
+def test_a_codex_session_is_not_read_as_a_claude_prompt(world: World) -> None:
+    _waiting(world.peers["xb"], changed=world.now[0] + 5)
+    [res] = world.mesh.send(world.peers["ca"], "codex-b", "Tests pass.", "request")
+    assert res.note != service.PROMPT_NOTE and len(world.codex.calls) == 1
+
+
 def test_offline_target_record_removed(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
     world.claude.outcome = Outcome("refused", "peer offline", offline=True)
     # The socket refuses, and ps says that the process exited.

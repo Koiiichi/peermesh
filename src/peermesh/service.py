@@ -27,6 +27,7 @@ from peermesh.registry import (
     Scope,
     app_keeps,
     claude_native_state,
+    claude_session,
     codex_native_state,
     is_alive,
     owner,
@@ -68,6 +69,10 @@ BRIDGE_DOWN = (
 OUTBOX = "outbox"
 # A message that the other machine did not take in this time goes stale: it is not sent later.
 OUTBOX_TTL_S = 900.0
+PROMPT_NOTE = (
+    "The session waits for its user at a prompt. The message waits, and the session reads it "
+    "after the user answers."
+)
 PAUSED_NOTE = (
     "The Claude app paused this idle session to free memory. The message waits, and the "
     "session reads it at its next prompt after the app runs it again. peermesh cannot run it; "
@@ -829,15 +834,30 @@ def _wants_inbox(target: Peer, msg: Message) -> bool:
     A busy target gets the message at its next tool call. An idle target gets information at
     its next prompt, so information never opens a new turn. A request to an idle target starts
     a turn through the native path. An urgent request uses the native path, except on a busy
-    Codex session that cannot be steered, where the next tool call is the fastest way in.
+    Codex session that cannot be steered, where the next tool call is the fastest way in. A
+    Claude session that waits at a prompt gets each message from a hook after the prompt.
     """
-    if target.status == "paused":
+    if target.status == "paused" or _waits_at_prompt(target):
         return True
     if "inbox" not in target.capabilities:
         return False
     if msg.urgency == "now":
         return target.runtime == "codex" and target.host != "daemon" and target.status == "busy"
     return target.status == "busy" or msg.kind == "info"
+
+
+def _waits_at_prompt(target: Peer) -> bool:
+    """True when Claude Code shows that the session waits for its user, at a permission prompt or
+    a question. A message with priority "now" on its socket cancels the open tool call, as if
+    the user rejected it, so no message goes there."""
+    if target.runtime != "claude" or target.remote_host or target.status == "paused":
+        return False
+    data = claude_session(target.pid)
+    if data is None or data.get("status") != "waiting":
+        return False
+    # A hook event after the change is newer: the user answered, and the turn went on.
+    changed = data.get("statusUpdatedAt")
+    return not isinstance(changed, int | float) or changed / 1000 >= target.last_seen
 
 
 def _ended(target: Peer) -> bool:
@@ -860,7 +880,9 @@ def _same(record: Peer, seen: Peer) -> bool:
 def _pending_note(target: Peer) -> str:
     if target.remote_host:
         return BRIDGE_NOTE
-    return PAUSED_NOTE if target.status == "paused" else PENDING_NOTE
+    if target.status == "paused":
+        return PAUSED_NOTE
+    return PROMPT_NOTE if _waits_at_prompt(target) else PENDING_NOTE
 
 
 def _can_reopen(target: Peer, msg: Message) -> bool:
