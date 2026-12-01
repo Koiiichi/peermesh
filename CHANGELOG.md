@@ -1,6 +1,15 @@
 # Changelog
 
-## Unreleased
+## 0.5.10 — 2026-12-01
+
+A peer message no longer stops a Claude Code session that waits for its user at a permission prompt or a question. Urgent requests to Claude Code no longer interrupt a running turn: they arrive at the next tool call.
+
+### Upgrade
+
+1. Pull: `git pull`. The hooks, the Codex rule and the `AGENTS.md` block are the same as in 0.5.9, so you don't need to run `peers install`, and Codex does not ask you to trust the hooks again.
+2. If you use the Codex plugin, run `codex plugin add peermesh@peermesh` to show the new version; its hooks and tools are unchanged.
+3. Nothing else for a running session: each peermesh tool call and hook runs this version from its next call.
+4. If you use the bridge, update peermesh on the machine that runs the sessions, because that machine decides how a bridged message arrives. Its bridge process keeps the old code until the bridge restarts: run `peers bridge off` and `peers bridge on <host>` from a terminal on the machine where you set up the bridge, while `peers bridge status` shows 0 waiting. `off` marks each waiting message as undelivered.
 
 ### Changed
 
