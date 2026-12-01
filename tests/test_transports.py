@@ -86,7 +86,7 @@ def _pair(make_peer: Callable[..., Peer], **target: object) -> tuple[Peer, Peer]
     return a, b
 
 
-def test_claude_socket_frame() -> None:
+def _listen() -> tuple[str, list[bytes], threading.Thread, socket.socket]:
     sock_dir = tempfile.mkdtemp(dir="/tmp")
     path = os.path.join(sock_dir, "s.sock")
     server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
@@ -107,6 +107,14 @@ def test_claude_socket_frame() -> None:
 
     thread = threading.Thread(target=accept)
     thread.start()
+    return path, received, thread, server
+
+
+def _socket_frame(urgency: str, claude_status: str | None) -> dict[str, Any]:
+    if claude_status is not None:
+        sessions = paths.ensure_private_dir(paths.claude_dir() / "sessions")
+        (sessions / f"{os.getpid()}.json").write_text(json.dumps({"status": claude_status}))
+    path, received, thread, server = _listen()
     target = Peer(
         id="claude:t",
         name="t",
@@ -123,19 +131,35 @@ def test_claude_socket_frame() -> None:
         endpoint=path,
     )
     sender = Peer(**{**target.to_json(), "id": "codex:s", "name": "s", "runtime": "codex"})
-    msg = new_message(sender, target, "need review", kind="request", urgency="now")
+    msg = new_message(sender, target, "need review", kind="request", urgency=urgency)
     outcome = ClaudeSocketTransport().deliver(target, "RENDERED", msg)
     thread.join(timeout=5)
     server.close()
     assert outcome.status == "delivered" and outcome.note == CLAUDE_HOLD_NOTE
-    frame = json.loads(received[0])
+    frame: dict[str, Any] = json.loads(received[0])
+    assert frame["msg_id"] == msg.id
+    return frame
+
+
+def test_claude_socket_frame() -> None:
+    frame = _socket_frame("now", "busy")
     assert "token" not in json.dumps(frame)
     assert frame == {
         "type": "user",
         "message": {"role": "user", "content": "RENDERED"},
         "priority": "now",
-        "msg_id": msg.id,
+        "msg_id": frame["msg_id"],
     }
+
+
+@pytest.mark.parametrize(
+    ("urgency", "claude_status"),
+    [("now", "waiting"), ("now", "idle"), ("now", None), ("normal", "busy")],
+)
+def test_the_now_priority_needs_a_session_that_claude_shows_busy(
+    urgency: str, claude_status: str | None
+) -> None:
+    assert _socket_frame(urgency, claude_status)["priority"] == "next"
 
 
 def test_claude_socket_missing_is_offline(make_peer: Callable[..., Peer]) -> None:
