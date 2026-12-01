@@ -673,7 +673,8 @@ def _remote_command(host: str) -> str:
     words += ["--tmux-socket", remote["tmux"]]
     if remote.get("run_as"):
         words = ["sudo", "-n", "runuser", "-u", remote["run_as"], "--", *words]
-    return OOM_RESET + shlex.join(words)
+    # An SSM agent in container mode runs the first word without a shell, so the shell is named.
+    return shlex.join(["sh", "-c", OOM_RESET + "exec " + shlex.join(words)])
 
 
 def _connect_command(host: str) -> list[str]:
