@@ -7,6 +7,7 @@
 - A send to a remote peer whose bridge is down waits in the bridge's queue and goes when the bridge connects again, and its result says so. It was refused at once, so a session on one machine lost its report when the other machine slept.
 - A message waits up to 12 hours for the bridge instead of 15 minutes, and then ends as undelivered. A send also ends the messages that went stale while the bridge was down, so a machine that could not connect does not keep them as pending.
 - A message that arrives more than 10 minutes after it was sent shows its age in the frame, for example `sent 6 h 40 min ago`.
+- The receiver applies its rate and flood limits to a message that a bridge held by the time it was sent, so a backlog that arrives at once after a reconnect is not refused for limits that it met. A message that arrives within 10 minutes of its send time counts at its arrival, so a clock that runs behind does not hide a fast loop.
 
 ## 0.5.11 — 2026-12-01
 
