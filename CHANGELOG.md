@@ -1,6 +1,21 @@
 # Changelog
 
-## Unreleased
+## 0.5.12 — 2026-12-02
+
+A message for a session on the other side of the bridge waits while the bridge is down, for example while the machine that keeps it sleeps, and goes after the reconnect.
+
+### Upgrade
+
+1. Pull: `git pull`. The hooks, the Codex rule and the `AGENTS.md` block are the same as in 0.5.11, so you don't need to run `peers install`, and Codex does not ask you to trust the hooks again.
+2. If you use the Codex plugin, run `codex plugin add peermesh@peermesh` to show the new version; its hooks and tools are unchanged.
+3. Nothing else for a running session: each peermesh tool call and hook runs this version from its next call.
+4. If you use the bridge, update peermesh on both machines, because each machine holds its own messages for the other. Then, from a terminal on the machine where you set up the bridge, run `peers bridge off`, and `peers bridge on <host>` for each host that was on, so that both bridge processes run this version. `off` marks each message that still waits as undelivered, so run it while no session sends to a remote peer and `peers bridge status` shows 0 waiting for every host.
+5. If you later go back to an earlier version, its 15-minute limit applies to the messages that already wait.
+
+### Known limits
+
+- A message sent just before its 12 hours end can be marked undelivered while its acknowledgement is still on the way, although the other machine took it.
+- Each send to a remote peer reads that host's queue, which costs time only with a large backlog.
 
 ### Changed
 
