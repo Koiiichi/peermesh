@@ -22,6 +22,8 @@ WHEN = (
 
 KIND_RULE = (
     "Use the kind 'handoff' when you complete work that the peer waits for. "
+    "Use the kind 'request' when the peer must act: a task, a decision that changes its work, "
+    "or a question that it must answer. "
     "Use the kind 'info' only for a fact that the peer can read later. "
     "An 'info' message to an idle peer waits for the next prompt of that peer. "
     "A message of a different kind starts a turn of an idle peer."
@@ -170,12 +172,12 @@ def session_start_text(me: Peer, peers: list[Peer]) -> str:
             "No other live peer is in this repository now. The list changes. "
             f"{where} shows the current list."
         )
-    return "\n".join([head, body, _how(me.has_tools), WHEN, RULES])
+    return "\n".join([head, body, _how(me.has_tools), WHEN, KIND_RULE, RULES])
 
 
 def unregistered_text(tools: bool) -> str:
     head = "peermesh: This session is not registered yet. It registers at the next prompt."
-    return "\n".join([head, _how(tools), WHEN, RULES])
+    return "\n".join([head, _how(tools), WHEN, KIND_RULE, RULES])
 
 
 def change_text(me: Peer, peers: list[Peer]) -> str:

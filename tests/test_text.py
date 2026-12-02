@@ -55,3 +55,26 @@ def test_blocks_limit_who_receives_updates() -> None:
 
 def test_codex_block_tells_the_agent_to_run_peers_alone() -> None:
     assert "Run each `peers` command alone" in text.CODEX_BLOCK
+
+
+REQUEST_RULE = (
+    "Use the kind 'request' when the peer must act: a task, a decision that changes its work, "
+    "or a question that it must answer."
+)
+
+
+def test_kind_rule_names_request() -> None:
+    assert REQUEST_RULE in text.KIND_RULE
+    assert "Use the kind 'handoff'" in text.KIND_RULE
+    assert "Use the kind 'info'" in text.KIND_RULE
+    assert text.KIND_RULE in text.TOOL_SEND
+
+
+def test_session_start_and_unregistered_text_include_kind_rule(
+    make_peer: Callable[..., Peer],
+) -> None:
+    me = make_peer(id="claude:me", name="claude-r-11")
+    assert text.KIND_RULE in text.session_start_text(me, [])
+    assert REQUEST_RULE in text.session_start_text(me, [])
+    assert REQUEST_RULE in text.unregistered_text(True)
+    assert REQUEST_RULE in text.unregistered_text(False)
