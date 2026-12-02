@@ -1,9 +1,20 @@
 # Changelog
 
-## Unreleased
+## 0.5.11 — 2026-12-01
+
+Agents are told to send a message that the peer must act on as a `request`, and the bridge's command on the other machine no longer inherits the OOM protection of the Session Manager agent.
+
+### Upgrade
+
+1. Pull: `git pull`. The hooks and the Codex rule are the same as in 0.5.10, so Codex does not ask you to trust the hooks again.
+2. If you set up Codex with `peers install` rather than the Codex plugin, run `peers install --runtime codex` again. It updates the peermesh block in `AGENTS.md`, which holds the new rule.
+3. If you use the Codex plugin, run `codex plugin add peermesh@peermesh` to show the new version; its hooks are unchanged.
+4. A running session reads the new rule from its next start. A Claude Code session also reads it in the `peers_send` tool description after its peermesh MCP server reconnects.
+5. If you use the bridge, the change to its command takes effect on the machine where you set up the bridge after `peers bridge off` and `peers bridge on <host>` for each host that was on. Run them from a terminal while no session sends to a remote peer and `peers bridge status` shows 0 waiting for every host, because `off` marks each waiting message as undelivered. The other machine needs no update for this change.
 
 ### Changed
 
+- The session start text, the text for a session that is not registered yet, the `peers_send` description and the `AGENTS.md` block tell agents to send a message as a `request` when the peer must act: a task, a decision that changes its work, or a question that it must answer. A message sent as `info` does not wake an idle peer.
 - The bridge's command on the other machine first sets its OOM score back to the default. That machine can protect its SSM agent from the kernel's OOM killer, and a command that the agent starts inherits that protection.
 
 ## 0.5.10 — 2026-12-01
