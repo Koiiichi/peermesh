@@ -516,8 +516,10 @@ class Mesh:
         self._enrich(target)
         if target.remote_host:
             # The link loop ends stale messages only while it runs, and a sleeping machine runs
-            # none, so a send ends them too before a new one waits behind them.
-            self.expire_outbox(target.remote_host)
+            # none, so a send ends them too before a new one waits behind them. A caller that
+            # cannot write, such as a sandbox, still sends: the next writer ends them.
+            with contextlib.suppress(OSError):
+                self.expire_outbox(target.remote_host)
         if in_reply_to is None:
             parent = self._causal_parent(me, target)
             if parent is not None:
