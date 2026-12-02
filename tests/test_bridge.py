@@ -154,7 +154,7 @@ def _wire(**changes: Any) -> dict[str, Any]:
         "kind": "info",
         "urgency": "normal",
         "body": "Build finished.",
-        "ts": "2026-01-01T00:00:00+00:00",
+        "ts": datetime.now(UTC).isoformat(timespec="seconds"),
         "broadcast": False,
         "done": False,
     }
@@ -318,6 +318,19 @@ def test_track_ends_a_message_that_waited_too_long(
     assert mesh.outbox(HOST).waiting(OUTBOX) == []
 
 
+def test_track_reads_the_history_where_it_cannot_write(
+    mesh: Mesh, me: Peer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _show(up=False)
+    [res] = mesh.send(me, OTHER_NAME, "Tests pass.", "request")
+
+    def refuse(host: str, *, every: bool = False) -> None:
+        raise PermissionError("the sandbox blocks the write")
+
+    monkeypatch.setattr(mesh, "expire_outbox", refuse)
+    assert mesh.track(str(res.msg_id))["state"] == service.STATES["pending"]
+
+
 def test_a_send_ends_the_messages_that_went_stale_while_the_bridge_was_down(
     mesh: Mesh, me: Peer, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -412,6 +425,52 @@ def test_a_send_time_far_in_the_future_becomes_the_arrival_time(mesh: Mesh, me: 
     mesh.ingest(_sender(), _wire(kind="request") | {"ts": later})
     [item] = mesh.inbox.waiting(me.id)
     assert item.record["ts"] != later
+
+
+def _new_threads(mesh: Mesh, gap_minutes: float, count: int) -> list[str]:
+    """Ingest `count` new threads from one remote sender, sent `gap_minutes` apart and ending
+    now, as a bridge sends a held backlog after a reconnect."""
+    now = datetime.now(UTC)
+    outcomes = []
+    for i in range(count):
+        sent = now - timedelta(minutes=gap_minutes * (count - 1 - i))
+        wire = _wire(kind="request") | {
+            "id": f"n{i}",
+            "thread": f"n{i}",
+            "ts": sent.isoformat(timespec="seconds"),
+        }
+        outcomes.append(mesh.ingest(_sender(), wire).status)
+    return outcomes
+
+
+def test_a_held_backlog_passes_the_limits_that_it_passed_when_it_was_sent(
+    mesh: Mesh, me: Peer
+) -> None:
+    count = service.RATE_LIMIT + 2
+    assert _new_threads(mesh, 11, count) == ["pending"] * count
+
+
+def test_messages_sent_seconds_apart_still_meet_the_rate_limit(mesh: Mesh, me: Peer) -> None:
+    outcomes = _new_threads(mesh, 0, service.RATE_LIMIT + 1)
+    assert outcomes == ["pending"] * service.RATE_LIMIT + ["refused"]
+
+
+def test_a_clock_that_runs_behind_does_not_hide_a_fast_loop(mesh: Mesh, me: Peer) -> None:
+    _show()
+    behind = (datetime.now(UTC) - timedelta(minutes=5)).isoformat(timespec="seconds")
+    mesh.ingest(_sender(), _wire(id="m0", thread="m0", kind="request", ts=behind))
+    answer = mesh.reply(me, "m0", "An answer.")
+    mesh.ingest(
+        _sender(),
+        _wire(id="m1", kind="reply", in_reply_to=answer.msg_id, thread="m0", hop=2, ts=behind),
+    )
+    record = mesh.ledger.find("m1")
+    assert record is not None and record["hop"] == 2
+
+
+def test_a_send_time_at_the_edge_of_the_range_is_still_admitted(mesh: Mesh, me: Peer) -> None:
+    result = mesh.ingest(_sender(), _wire(kind="request") | {"ts": "0001-01-01T00:00:00+00:01"})
+    assert result.status == "pending" and len(mesh.inbox.waiting(me.id)) == 1
 
 
 def test_a_reply_goes_back_over_the_bridge(mesh: Mesh, me: Peer) -> None:

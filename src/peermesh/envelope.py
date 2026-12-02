@@ -181,11 +181,12 @@ def sent_time(value: object, now: datetime) -> str | None:
         return None
     try:
         sent = datetime.fromisoformat(value)
-    except ValueError:
+        if sent.tzinfo is None or sent - now > CLOCK_DRIFT:
+            return None
+        # A time at the edge of the range has no UTC form.
+        return sent.astimezone(UTC).isoformat(timespec="seconds")
+    except (ValueError, OverflowError):
         return None
-    if sent.tzinfo is None or sent - now > CLOCK_DRIFT:
-        return None
-    return sent.astimezone(UTC).isoformat(timespec="seconds")
 
 
 def _age(ts: str, now: datetime) -> str | None:
