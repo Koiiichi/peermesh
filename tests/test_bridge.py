@@ -20,6 +20,7 @@ import termios
 import threading
 import time
 from collections.abc import Callable, Iterator
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -296,6 +297,27 @@ def test_a_waiting_message_lasts_a_night(
     assert record is not None and record["outcome"] == "pending"
 
 
+def test_an_answer_that_settled_first_keeps_its_outcome(mesh: Mesh, me: Peer) -> None:
+    _show(up=False)
+    [res] = mesh.send(me, OTHER_NAME, "Tests pass.", "request")
+    [item] = mesh.outbox(HOST).waiting(OUTBOX)
+    mesh.settle(HOST, item, "delivered", "")
+    mesh.settle(HOST, item, "undelivered", "stale")
+    record = mesh.ledger.find(str(res.msg_id))
+    assert record is not None and record["outcome"] == "delivered"
+
+
+def test_track_ends_a_message_that_waited_too_long(
+    mesh: Mesh, me: Peer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _show(up=False)
+    [res] = mesh.send(me, OTHER_NAME, "Tests pass.", "request")
+    now = time.time()
+    monkeypatch.setattr(mesh, "clock", lambda: now + service.OUTBOX_TTL_S + 1)
+    assert mesh.track(str(res.msg_id))["state"] == service.STATES["undelivered"]
+    assert mesh.outbox(HOST).waiting(OUTBOX) == []
+
+
 def test_a_send_ends_the_messages_that_went_stale_while_the_bridge_was_down(
     mesh: Mesh, me: Peer, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -366,6 +388,30 @@ def test_an_urgent_request_from_the_other_machine_waits_for_a_session_at_a_promp
     assert fake.sent == []
     [item] = mesh.inbox.waiting(waiting.id)
     assert item.id == wire["id"]
+
+
+def test_a_message_from_the_other_machine_keeps_its_send_time(mesh: Mesh, me: Peer) -> None:
+    sent = (datetime.now(UTC) - timedelta(hours=6, minutes=40)).isoformat(timespec="seconds")
+    mesh.ingest(_sender(), _wire(kind="request") | {"ts": sent})
+    [item] = mesh.inbox.waiting(me.id)
+    assert item.record["ts"] == sent
+    assert "sent 6 h 40 min ago" in render([item.message], "claude")
+
+
+@pytest.mark.parametrize("ts", ["", "soon", "2026-01-01T00:00:00", None, 5])
+def test_a_send_time_that_is_not_usable_becomes_the_arrival_time(
+    mesh: Mesh, me: Peer, ts: object
+) -> None:
+    mesh.ingest(_sender(), _wire(kind="request") | {"ts": ts})
+    [item] = mesh.inbox.waiting(me.id)
+    assert "ago" not in render([item.message], "claude")
+
+
+def test_a_send_time_far_in_the_future_becomes_the_arrival_time(mesh: Mesh, me: Peer) -> None:
+    later = (datetime.now(UTC) + timedelta(hours=2)).isoformat(timespec="seconds")
+    mesh.ingest(_sender(), _wire(kind="request") | {"ts": later})
+    [item] = mesh.inbox.waiting(me.id)
+    assert item.record["ts"] != later
 
 
 def test_a_reply_goes_back_over_the_bridge(mesh: Mesh, me: Peer) -> None:
