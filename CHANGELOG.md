@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- A send to a remote peer whose bridge is down waits in the bridge's queue and goes when the bridge connects again, and its result says so. It was refused at once, so a session on one machine lost its report when the other machine slept.
+- A message waits up to 12 hours for the bridge instead of 15 minutes, and then ends as undelivered. A send also ends the messages that went stale while the bridge was down, so a machine that could not connect does not keep them as pending.
+- A message that arrives more than 10 minutes after it was sent shows its age in the frame, for example `sent 6 h 40 min ago`.
+
 ## 0.5.11 — 2026-12-01
 
 Agents are told to send a message that the peer must act on as a `request`, and the bridge's command on the other machine no longer inherits the OOM protection of the Session Manager agent.

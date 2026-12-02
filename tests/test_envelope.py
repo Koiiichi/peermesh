@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from dataclasses import replace
+from datetime import UTC, datetime, timedelta
 
 import pytest
 
@@ -8,6 +10,7 @@ from peermesh.envelope import (
     ENDINGS,
     INFO_NOTE,
     EnvelopeError,
+    Message,
     is_ack_only,
     new_message,
     render,
@@ -133,3 +136,41 @@ def test_ack_only(body: str) -> None:
 @pytest.mark.parametrize("body", ["ok, merged at 1a2b3c", "Thanks — the test fails on line 40"])
 def test_not_ack_only(body: str) -> None:
     assert not is_ack_only(body)
+
+
+def _sent_ago(minutes: float) -> Message:
+    return Message.from_json(
+        {
+            "v": 1,
+            "id": "m1",
+            "from": "claude:a",
+            "from_name": "worker-a",
+            "from_runtime": "claude",
+            "to": "claude:b",
+            "to_name": "b",
+            "in_reply_to": None,
+            "thread": "m1",
+            "hop": 0,
+            "kind": "request",
+            "urgency": "normal",
+            "body": "Tests pass.",
+            "ts": (datetime.now(UTC) - timedelta(minutes=minutes)).isoformat(timespec="seconds"),
+        }
+    )
+
+
+@pytest.mark.parametrize(
+    ("minutes", "shown"),
+    [(2, None), (9.5, None), (15, "sent 15 min ago"), (400, "sent 6 h 40 min ago")],
+)
+def test_a_late_message_shows_how_long_ago_it_was_sent(minutes: float, shown: str | None) -> None:
+    text = render([_sent_ago(minutes)], "claude")
+    if shown is None:
+        assert "ago" not in text
+    else:
+        assert f"request from worker-a (claude) · msg m1 · {shown}" in text
+
+
+def test_a_message_with_no_usable_time_shows_no_age() -> None:
+    for ts in ("", "yesterday", "2026-01-01T00:00:00"):
+        assert "ago" not in render([replace(_sent_ago(30), ts=ts)], "claude")

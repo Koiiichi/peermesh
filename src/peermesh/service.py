@@ -63,12 +63,13 @@ SHORT_IDS = "short-ids"
 PENDING_NOTE = "The peer reads the message at its next tool call or prompt."
 BRIDGE_NOTE = "The bridge sends the message to the other machine."
 BRIDGE_DOWN = (
-    "The bridge to {host} is down. The message was not sent. Send it when {target} is not "
-    "offline, or tell the user."
+    "The bridge to {host} is down. The message waits up to 12 hours and goes when the bridge "
+    "connects again. Do not wait for an answer in this turn. peers_track shows what became of it."
 )
 OUTBOX = "outbox"
 # A message that the other machine did not take in this time goes stale: it is not sent later.
-OUTBOX_TTL_S = 900.0
+# Long enough for a night in which the machine that keeps the bridge sleeps.
+OUTBOX_TTL_S = 12 * 3600.0
 PROMPT_NOTE = (
     "The session waits for its user at a prompt. The message waits, and the session reads it "
     "after the user answers."
@@ -510,9 +511,10 @@ class Mesh:
                 "The target is this session. Send the message to a different peer.",
             )
         self._enrich(target)
-        if target.remote_host and target.status == "offline":
-            note = BRIDGE_DOWN.format(host=target.remote_host, target=target.name)
-            return self._refused(me, target.id, target.name, kind, note)
+        if target.remote_host:
+            # The link loop ends stale messages only while it runs, and a sleeping machine runs
+            # none, so a send ends them too before a new one waits behind them.
+            self.expire_outbox(target.remote_host)
         if in_reply_to is None:
             parent = self._causal_parent(me, target)
             if parent is not None:
@@ -881,6 +883,8 @@ def _same(record: Peer, seen: Peer) -> bool:
 
 def _pending_note(target: Peer) -> str:
     if target.remote_host:
+        if target.status == "offline":
+            return BRIDGE_DOWN.format(host=target.remote_host)
         return BRIDGE_NOTE
     if target.status == "paused":
         return PAUSED_NOTE

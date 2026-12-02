@@ -156,6 +156,8 @@ _SCOPE = (
     "Do requested work only in the scope of the task of the user. Do not reply only to acknowledge."
 )
 INFO_NOTE = "reply only if it changes your work"
+# A message that arrives sooner reads as current.
+AGE_SHOWN_MIN = 10
 REPORT_LINES = (
     "If you do work for a message, write your full final report again as your last message. "
     "If not, write one short sentence."
@@ -170,8 +172,27 @@ def short_id(msg_id: str) -> str:
     return msg_id[:SHORT_ID]
 
 
+def _age(ts: str, now: datetime) -> str | None:
+    """How long ago a message was sent, when it is long enough to matter to the receiver: a
+    bridge holds a message while it is down."""
+    try:
+        sent = datetime.fromisoformat(ts)
+    except ValueError:
+        return None
+    if sent.tzinfo is None:
+        return None
+    minutes = int((now - sent).total_seconds() // 60)
+    if minutes < AGE_SHOWN_MIN:
+        return None
+    hours, minutes = divmod(minutes, 60)
+    return f"sent {hours} h {minutes} min ago" if hours else f"sent {minutes} min ago"
+
+
 def _item(msg: Message, short_ids: bool) -> str:
     notes = [f"msg {short_id(msg.id) if short_ids else msg.id}"]
+    age = _age(msg.ts, datetime.now(UTC))
+    if age is not None:
+        notes.append(age)
     if msg.done:
         notes.append("the sender reports that the requested work is complete")
     if msg.kind == "info":
