@@ -73,8 +73,6 @@ OUTBOX = "outbox"
 # A message that the other machine did not take in this time goes stale: it is not sent later.
 # Long enough for a night in which the machine that keeps the bridge sleeps.
 OUTBOX_TTL_S = 12 * 3600.0
-# A message from a bridge that arrives this long after its send time waited in the bridge.
-HELD_S = 600.0
 PROMPT_NOTE = (
     "The session waits for its user at a prompt. The message waits, and the session reads it "
     "after the user answers."
@@ -543,12 +541,9 @@ class Mesh:
             return self._refused(me, target.id, target.name, kind, str(exc))
         return self._admit(me, msg, target)
 
-    def _admit(
-        self, me: Peer, msg: Message, target: Peer, *, sent_at: float | None = None
-    ) -> SendResult:
+    def _admit(self, me: Peer, msg: Message, target: Peer) -> SendResult:
         """Apply the limits to msg, record it, and start its delivery. The sender can be on the
-        other side of a bridge, whose own limits this side does not trust. `sent_at` is when a
-        message from a bridge was sent, which the limits count by."""
+        other side of a bridge, whose own limits this side does not trust."""
         kind = msg.kind
         # The lock covers only the checks and the "sending" record. Delivery can take tens of
         # seconds and runs outside it. The record makes a retry of this id a duplicate even if
@@ -561,7 +556,7 @@ class Mesh:
                     "refused",
                     "This message id is in the ledger. The message was sent before. Do not resend.",
                 )
-            now = self.clock() if sent_at is None else sent_at
+            now = self.clock()
             # The rate limit applies to new threads. In a running thread, the hop limit stops
             # fast loops, and this cap stops one sender from flooding the thread.
             starts_thread = msg.thread == msg.id
@@ -694,22 +689,7 @@ class Mesh:
             )
         except EnvelopeError as exc:
             return self._refused(sender, target.id, target.name, kind, str(exc))
-        # A bridge sends the messages that it held all at once after a reconnect. Counted by
-        # arrival, they would trip the limits that they passed when they were sent.
-        return self._admit(sender, msg, target, sent_at=self._bridge_sent_at(msg))
-
-    def _bridge_sent_at(self, msg: Message) -> float:
-        """When the limits count a message from a bridge: its send time if the bridge held it,
-        else its arrival. A clock of the other machine that runs minutes behind must not make
-        a live loop look slow, or the hop limit would never stop it."""
-        now = self.clock()
-        try:
-            sent = datetime.fromisoformat(msg.ts).timestamp()
-        except (ValueError, OverflowError):
-            return now
-        if now - sent < HELD_S:
-            return now
-        return max(sent, now - OUTBOX_TTL_S)
+        return self._admit(sender, msg, target)
 
     def settle(self, host: str, item: Waiting, outcome: str, note: str) -> None:
         """Record what became of one message in the outbox of `host`, and remove it. A message that

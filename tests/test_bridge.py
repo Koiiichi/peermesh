@@ -443,11 +443,66 @@ def _new_threads(mesh: Mesh, gap_minutes: float, count: int) -> list[str]:
     return outcomes
 
 
-def test_a_held_backlog_passes_the_limits_that_it_passed_when_it_was_sent(
-    mesh: Mesh, me: Peer
-) -> None:
-    count = service.RATE_LIMIT + 2
-    assert _new_threads(mesh, 11, count) == ["pending"] * count
+def _backlog(mesh: Mesh, me: Peer, threads: int, replies: int = 0) -> None:
+    """Queue `threads` new threads to the far peer, and `replies` more messages in the first, as
+    a night of sends leaves them. The sender met its own limits when it sent each one."""
+    _show(up=False)
+    [res] = mesh.send(me, OTHER_NAME, "Thread 0.", "request")
+    [item] = mesh.outbox(HOST).waiting(OUTBOX)
+    for i in range(1, threads):
+        mesh.outbox(HOST).put(OUTBOX, item.record | {"id": f"t{i}", "thread": f"t{i}"})
+    for i in range(replies):
+        mesh.outbox(HOST).put(OUTBOX, item.record | {"id": f"r{i}", "kind": "info"})
+
+
+def _replay(mesh: Mesh, clock: list[float]) -> tuple[bridge.Session, list[str]]:
+    session = bridge.Session(
+        mesh, HOST, io.BytesIO(), io.BytesIO(), greets=False, clock=lambda: clock[0]
+    )
+    sent: list[str] = []
+
+    def send(frame: dict[str, Any]) -> None:
+        if frame["type"] == "msg":
+            sent.append(frame["message"]["id"])
+
+    session._send = send  # type: ignore[method-assign]
+    return session, sent
+
+
+def test_a_backlog_goes_no_faster_than_the_rate_limit_of_the_far_side(mesh: Mesh, me: Peer) -> None:
+    _backlog(mesh, me, service.RATE_LIMIT + 2)
+    clock = [time.time()]
+    session, sent = _replay(mesh, clock)
+    session._tick()
+    assert len(set(sent)) == service.RATE_LIMIT
+    clock[0] += service.RATE_WINDOW_S
+    session._tick()
+    assert len(set(sent)) == service.RATE_LIMIT
+    clock[0] += bridge.PACE_MARGIN_S
+    session._tick()
+    assert len(set(sent)) == service.RATE_LIMIT + 2
+
+
+def test_a_backlog_in_one_thread_goes_no_faster_than_the_flood_limit(mesh: Mesh, me: Peer) -> None:
+    _backlog(mesh, me, 1, replies=service.THREAD_LIMIT + 1)
+    clock = [time.time()]
+    session, sent = _replay(mesh, clock)
+    session._tick()
+    assert len(set(sent)) == service.THREAD_LIMIT
+    clock[0] += service.RATE_WINDOW_S + bridge.PACE_MARGIN_S
+    session._tick()
+    assert len(set(sent)) == service.THREAD_LIMIT + 2
+
+
+def test_a_paced_message_is_not_counted_again_when_it_is_resent(mesh: Mesh, me: Peer) -> None:
+    _backlog(mesh, me, service.RATE_LIMIT)
+    clock = [time.time()]
+    session, sent = _replay(mesh, clock)
+    session._tick()
+    clock[0] += bridge.ACK_WAIT_S
+    session._tick()
+    assert len(sent) == 2 * service.RATE_LIMIT
+    assert len(session._paced) == service.RATE_LIMIT
 
 
 def test_messages_sent_seconds_apart_still_meet_the_rate_limit(mesh: Mesh, me: Peer) -> None:

@@ -50,7 +50,7 @@ from peermesh.registry import (
     remote_peer,
     repo_tag,
 )
-from peermesh.service import OUTBOX, Mesh
+from peermesh.service import OUTBOX, RATE_LIMIT, RATE_WINDOW_S, THREAD_LIMIT, Mesh
 
 PROTOCOL = 1
 # A message body is at most 8 KiB, and JSON can escape each byte of it in six.
@@ -70,6 +70,7 @@ PING_S = 15.0
 PEERS_S = 5.0
 # A delivery can take tens of seconds, so a shorter wait resends each slow message.
 ACK_WAIT_S = 45.0
+PACE_MARGIN_S = 60.0
 BACKOFF_MAX_S = 60.0
 WORKERS = 4
 # Frames that can wait for the writer. More means that the other machine stopped reading.
@@ -283,6 +284,9 @@ class Session:
         self._frames: queue.Queue[dict[str, Any] | None] = queue.Queue()
         self._outgoing: queue.Queue[bytes | None] = queue.Queue(MAX_QUEUED)
         self._sent: dict[str, float] = {}
+        # The first send of each message: when, from whom, to whom, in which thread, and whether
+        # it started the thread.
+        self._paced: list[tuple[float, str, str, str, bool]] = []
         self._taking: set[str] = set()
         self._open: dict[str, str] = {}
         self._peers: list[dict[str, Any]] | None = None
@@ -443,6 +447,29 @@ class Session:
             self.mesh.settle(self.host, item, str(outcome), _printable(frame.get("note", "")))
             self._sent.pop(item.id, None)
 
+    def _paces(self, item: Waiting, now: float) -> bool:
+        """Whether the first send of item fits the limits that the other machine applies by
+        arrival. A bridge that reconnects holds a backlog, which would arrive all at once. The
+        window has a margin, because the other machine counts from when a message arrives."""
+        window = RATE_WINDOW_S + PACE_MARGIN_S
+        self._paced = [entry for entry in self._paced if now - entry[0] < window]
+        sender, to, thread = (str(item.record[k]) for k in ("from", "to", "thread"))
+        starts = thread == item.id
+        if (
+            starts
+            and sum(1 for _, s, t, _, new in self._paced if (s, t, new) == (sender, to, True))
+            >= RATE_LIMIT
+        ):
+            return False
+        if (
+            not starts
+            and sum(1 for _, s, _, th, _ in self._paced if (s, th) == (sender, thread))
+            >= THREAD_LIMIT
+        ):
+            return False
+        self._paced.append((now, sender, to, thread, starts))
+        return True
+
     def _waiting(self, msg_id: object) -> Waiting | None:
         waiting = self.mesh.outbox(self.host).waiting(OUTBOX)
         return next((item for item in waiting if item.id == msg_id), None)
@@ -468,7 +495,14 @@ class Session:
     def _tick(self) -> None:
         now = self.clock()
         self.mesh.expire_outbox(self.host)
+        held: set[tuple[str, str]] = set()
         for item in self.mesh.outbox(self.host).waiting(OUTBOX):
+            sender, to = str(item.record["from"]), str(item.record["to"])
+            first = item.id not in self._sent
+            if first and ((sender, to) in held or not self._paces(item, now)):
+                # A later message of this pair waits too, so the pair keeps its order.
+                held.add((sender, to))
+                continue
             if now - self._sent.get(item.id, 0.0) >= ACK_WAIT_S:
                 self._sent[item.id] = now
                 self._send({"type": "msg", "message": self._outbound(item)})
