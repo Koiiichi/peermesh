@@ -318,6 +318,19 @@ def test_track_ends_a_message_that_waited_too_long(
     assert mesh.outbox(HOST).waiting(OUTBOX) == []
 
 
+def test_a_send_goes_on_where_it_cannot_end_stale_messages(
+    mesh: Mesh, me: Peer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _show(up=False)
+
+    def refuse(host: str, *, every: bool = False) -> None:
+        raise PermissionError("the sandbox blocks the write")
+
+    monkeypatch.setattr(mesh, "expire_outbox", refuse)
+    [res] = mesh.send(me, OTHER_NAME, "Tests pass.", "request")
+    assert res.status == "pending" and len(mesh.outbox(HOST).waiting(OUTBOX)) == 1
+
+
 def test_track_reads_the_history_where_it_cannot_write(
     mesh: Mesh, me: Peer, monkeypatch: pytest.MonkeyPatch
 ) -> None:
