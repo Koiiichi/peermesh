@@ -217,4 +217,4 @@ claude plugin test mod                  # the tests of the Claude Code mod
 
 ## Status and license
 
-Early. Version 0.5.10 is tested on macOS with Claude Code 2.1.333 and codex-cli 0.172.0, and the bridge is tested between macOS and one Linux host with Claude Code 2.1.308 and codex-cli 0.163.0; [CHANGELOG.md](CHANGELOG.md) lists the changes in each version. The delivery approach builds on ideas from [Postbag](https://github.com/parasxos/postbag) and [AgentBridge](https://github.com/raysonmeng/agent-bridge). Licensed under [Apache-2.0](LICENSE).
+Early. Version 0.5.11 is tested on macOS with Claude Code 2.1.334 and codex-cli 0.172.0, and the bridge is tested between macOS and one Linux host with Claude Code 2.1.308 and codex-cli 0.163.0; [CHANGELOG.md](CHANGELOG.md) lists the changes in each version. The delivery approach builds on ideas from [Postbag](https://github.com/parasxos/postbag) and [AgentBridge](https://github.com/raysonmeng/agent-bridge). Licensed under [Apache-2.0](LICENSE).
