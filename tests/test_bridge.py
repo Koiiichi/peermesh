@@ -272,11 +272,42 @@ def test_a_send_to_a_remote_peer_waits_in_the_outbox(mesh: Mesh, me: Peer) -> No
     assert item.record["to"] == OTHER_ID and item.record["body"] == "Tests pass."
 
 
-def test_a_send_to_an_offline_peer_is_refused_and_nothing_waits(mesh: Mesh, me: Peer) -> None:
+def test_a_send_to_an_offline_peer_waits_for_the_bridge(mesh: Mesh, me: Peer) -> None:
     _show(up=False)
     [res] = mesh.send(me, OTHER_NAME, "Tests pass.", "request")
-    assert res.status == "refused" and "not sent" in res.note
-    assert mesh.outbox(HOST).waiting(OUTBOX) == []
+    assert res.status == "pending"
+    assert res.note == service.BRIDGE_DOWN.format(host=HOST)
+    [item] = mesh.outbox(HOST).waiting(OUTBOX)
+    assert item.record["to"] == OTHER_ID and item.record["body"] == "Tests pass."
+    record = mesh.ledger.find(str(res.msg_id))
+    assert record is not None and record["outcome"] == "pending"
+
+
+def test_a_waiting_message_lasts_a_night(
+    mesh: Mesh, me: Peer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _show(up=False)
+    [res] = mesh.send(me, OTHER_NAME, "Tests pass.", "request")
+    now = time.time()
+    monkeypatch.setattr(mesh, "clock", lambda: now + 11 * 3600)
+    mesh.expire_outbox(HOST)
+    assert len(mesh.outbox(HOST).waiting(OUTBOX)) == 1
+    record = mesh.ledger.find(str(res.msg_id))
+    assert record is not None and record["outcome"] == "pending"
+
+
+def test_a_send_ends_the_messages_that_went_stale_while_the_bridge_was_down(
+    mesh: Mesh, me: Peer, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _show(up=False)
+    [old] = mesh.send(me, OTHER_NAME, "Old news.", "request")
+    now = time.time()
+    monkeypatch.setattr(mesh, "clock", lambda: now + service.OUTBOX_TTL_S + 1)
+    [new] = mesh.send(me, OTHER_NAME, "New news.", "request")
+    assert [i.record["body"] for i in mesh.outbox(HOST).waiting(OUTBOX)] == ["New news."]
+    record = mesh.ledger.find(str(old.msg_id))
+    assert record is not None and record["outcome"] == "undelivered"
+    assert new.status == "pending"
 
 
 def test_a_failed_link_changes_nothing_for_local_messages(
@@ -2354,9 +2385,16 @@ def test_two_machines_exchange_messages_and_survive_a_lost_connection(
         [stand_in] = subprocess.check_output(["pgrep", "-P", str(link)], text=True).split()
         os.kill(int(stand_in), signal.SIGKILL)
         _until(lambda: mesh.registry.resolve(OTHER_NAME).status == "offline")
-        [refused] = mesh.send(me, OTHER_NAME, "Are you there?", "request")
-        assert refused.status == "refused"
+        [held] = mesh.send(me, OTHER_NAME, "Are you there?", "request")
+        assert held.status == "pending" and "is down" in held.note
         _until(lambda: mesh.registry.resolve(OTHER_NAME).status == "busy")
+        _until(lambda: not mesh.outbox(HOST).waiting(OUTBOX))
+        bodies = [
+            json.loads(p.read_text())["body"]
+            for p in (sandboxed_home / "inbox").rglob("*")
+            if p.is_file() and p.name.endswith(".json")
+        ]
+        assert "Are you there?" in bodies
 
         os.kill(link, signal.SIGKILL)
         _until(lambda: mesh.registry.resolve(OTHER_NAME).status == "offline")
