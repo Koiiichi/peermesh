@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 import uuid
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any, Literal, cast
 
 from peermesh.registry import Peer, Runtime
@@ -101,6 +101,7 @@ def new_message(
     broadcast: bool = False,
     msg_id: str | None = None,
     done: bool = False,
+    sent: str | None = None,
 ) -> Message:
     if kind not in KINDS:
         raise EnvelopeError(f"The kind {kind!r} is not valid. Use one of: {', '.join(KINDS)}.")
@@ -137,7 +138,7 @@ def new_message(
         kind=cast(Kind, kind),
         urgency=cast(Urgency, urgency),
         body=body,
-        ts=datetime.now(UTC).isoformat(timespec="seconds"),
+        ts=sent or datetime.now(UTC).isoformat(timespec="seconds"),
         broadcast=broadcast,
         done=done,
     )
@@ -158,6 +159,7 @@ _SCOPE = (
 INFO_NOTE = "reply only if it changes your work"
 # A message that arrives sooner reads as current.
 AGE_SHOWN_MIN = 10
+CLOCK_DRIFT = timedelta(minutes=5)
 REPORT_LINES = (
     "If you do work for a message, write your full final report again as your last message. "
     "If not, write one short sentence."
@@ -170,6 +172,20 @@ ENDINGS = {
 
 def short_id(msg_id: str) -> str:
     return msg_id[:SHORT_ID]
+
+
+def sent_time(value: object, now: datetime) -> str | None:
+    """`value` as the send time of a message from another machine, or None when it is not a
+    time with a zone or is later than `now` by more than a clock can drift."""
+    if not isinstance(value, str):
+        return None
+    try:
+        sent = datetime.fromisoformat(value)
+    except ValueError:
+        return None
+    if sent.tzinfo is None or sent - now > CLOCK_DRIFT:
+        return None
+    return sent.astimezone(UTC).isoformat(timespec="seconds")
 
 
 def _age(ts: str, now: datetime) -> str | None:

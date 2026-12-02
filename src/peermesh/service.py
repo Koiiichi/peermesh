@@ -7,6 +7,7 @@ import time
 import uuid
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict, dataclass
+from datetime import UTC, datetime
 from typing import Any, TypeVar
 
 from peermesh import identity, paths, text
@@ -16,6 +17,7 @@ from peermesh.envelope import (
     is_ack_only,
     new_message,
     render,
+    sent_time,
 )
 from peermesh.errors import PeerError, ProcessCheckError, UnreadableRecord
 from peermesh.inbox import Inbox, Waiting
@@ -681,14 +683,19 @@ class Mesh:
                 broadcast=record["broadcast"],
                 msg_id=msg_id,
                 done=record["done"],
+                # A bridge can hold a message for hours, and the receiver sees its age.
+                sent=sent_time(record.get("ts"), datetime.now(UTC)),
             )
         except EnvelopeError as exc:
             return self._refused(sender, target.id, target.name, kind, str(exc))
         return self._admit(sender, msg, target)
 
     def settle(self, host: str, item: Waiting, outcome: str, note: str) -> None:
-        """Record what became of one message in the outbox of `host`, and remove it."""
+        """Record what became of one message in the outbox of `host`, and remove it. A message that
+        another process settled first keeps that outcome."""
         with self.ledger.locked():
+            if not item.path.exists():
+                return
             self.ledger.append(
                 {"id": item.id, "outcome": outcome, "note": note, "at": self.clock()}
             )
@@ -778,6 +785,11 @@ class Mesh:
         record = self.ledger.find(msg_id)
         if record is None:
             raise PeerError(f"No message with id {msg_id!r} is in the ledger.")
+        host, _, rest = str(record.get("to", "")).partition("/")
+        if rest and record.get("outcome") == "pending":
+            # No link process can run to end a message that waited too long.
+            self.expire_outbox(host)
+            record = self.ledger.find(msg_id) or record
         history = [
             {"outcome": e["outcome"], "at": e.get("at", e.get("sent_at")), "via": e.get("via")}
             for e in self.ledger.entries()
