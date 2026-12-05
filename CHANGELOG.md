@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- A message for a Claude Code session waits while a subagent of that session calls tools, and reaches the session at its own next tool call or prompt. Claude Code runs the session's hooks for the tool calls of its subagents too, so the post-tool hook gave the subagent the message and marked it `injected`. The subagent did not act on it and the session never saw it: a main session lost five messages to its subagents in 20 minutes. peermesh tells a subagent's call by the `agent_id` field of the hook input, which Claude Code sets only inside a subagent.
+
 ## 0.5.12 — 2026-12-02
 
 A message for a session on the other side of the bridge waits while the bridge is down, for example while the machine that keeps it sleeps, and goes after the reconnect.
