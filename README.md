@@ -96,7 +96,7 @@ With `peers install`, Codex gets the commands, which the sandbox rule lets run. 
 
 | Target | Claude Code | Codex |
 | --- | --- | --- |
-| busy | the post-tool hook injects it at the next tool call | the same; this reaches a Codex turn without `turn/steer` |
+| busy | the post-tool hook injects it at the next tool call of the session; the tool calls of its subagents leave it waiting | the post-tool hook injects it at the next tool call; this reaches a Codex turn without `turn/steer` |
 | idle, information | waits; injected at the next prompt or tool call, so it never opens a new turn | the same |
 | idle, request, handoff, review or reply | the socket write starts a turn | `codex queue` starts a turn |
 | turn ends with messages waiting | information keeps waiting; a request continues the turn once | the same |
