@@ -298,6 +298,12 @@ def handle(
         session_id = env.get("CODEX_THREAD_ID", "")
     if not session_id:
         return None
+    if runtime == "claude" and payload.get("agent_id"):
+        # Claude Code fires the hooks of the session for the tool calls of its subagents, with
+        # the session id of the main session. Only such a call carries agent_id; agent_type
+        # alone also marks a main session started with --agent. A subagent does not act on
+        # messages for the main session, so they wait for the next call of the main session.
+        return None
     peer_id = f"{runtime}:{session_id}"
     if event == "session-end":
         # Both run subprocesses, so they come before the lock.

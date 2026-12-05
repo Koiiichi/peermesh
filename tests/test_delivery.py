@@ -143,6 +143,42 @@ def test_post_tool_injects_in_send_order_exactly_once(world: World) -> None:
     assert _hook(world, "post-tool", "x") == (None, [])
 
 
+# Claude Code fires the hooks of the session for the tool calls of its subagents, and marks
+# such a call with agent_id. agent_type alone also marks a main session started with --agent.
+SUBAGENT = {"agent_id": "a1b2c3d4", "agent_type": "Explore"}
+
+
+@pytest.mark.parametrize("event", ["prompt", "stop", "post-tool"])
+def test_a_subagent_hook_leaves_messages_for_the_main_session(world: World, event: str) -> None:
+    world.put("b", status="busy")
+    before = world.mesh.registry.read("claude:B")
+    [res] = world.mesh.send(world.peers["a"], "claude-b", "Please rebase.", kind="request")
+    assert res.status == "pending"
+    assert _hook(world, event, "b", **SUBAGENT) == (None, [])
+    assert _outcomes(world, str(res.msg_id)) == ["pending"]
+    assert world.mesh.registry.read("claude:B") == before
+    out, emitted = _hook(world, "post-tool", "b")
+    assert emitted == [out] and f"msg {res.msg_id[:8]}" in str(out)
+    assert _outcomes(world, str(res.msg_id)) == ["pending", "injected"]
+
+
+@pytest.mark.parametrize("fields", [{}, {"agent_id": ""}, {"agent_type": "worker-a"}])
+def test_a_main_session_hook_injects(world: World, fields: dict[str, str]) -> None:
+    world.put("b", status="busy")
+    [res] = world.mesh.send(world.peers["a"], "claude-b", "Please rebase.", kind="request")
+    out, emitted = _hook(world, "post-tool", "b", **fields)
+    assert emitted == [out] and f"msg {res.msg_id[:8]}" in str(out)
+    assert _outcomes(world, str(res.msg_id)) == ["pending", "injected"]
+
+
+def test_a_codex_hook_ignores_the_claude_subagent_field(world: World) -> None:
+    world.put("x", status="busy")
+    [res] = world.mesh.send(world.peers["a"], "codex-x", "Please rebase.", kind="request")
+    out, _ = _hook(world, "post-tool", "x", **SUBAGENT)
+    assert f"msg {res.msg_id[:8]}" in str(out)
+    assert _outcomes(world, str(res.msg_id)) == ["pending", "injected"]
+
+
 def test_failed_emit_leaves_messages_for_a_retry(world: World) -> None:
     world.put("x", status="busy")
     [res] = world.mesh.send(world.peers["a"], "codex-x", "keep me")
