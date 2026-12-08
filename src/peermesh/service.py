@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import json
 import os
 import time
 import uuid
@@ -13,6 +14,7 @@ from typing import Any, TypeVar
 
 from peermesh import identity, paths, text
 from peermesh.envelope import (
+    MAX_HOP,
     EnvelopeError,
     Message,
     is_ack_only,
@@ -52,6 +54,9 @@ CAUSAL_WINDOW_S = 900.0
 # A hop counts only when a message answers its parent within this time. Agents in a loop answer
 # in seconds; an answer that took longer followed work, so the count starts again.
 LOOP_GAP_S = 120.0
+# Each line holds the ids of two sessions and the time when the owner reset their loop count.
+LOOP_RESETS = "loop-resets.jsonl"
+AGENT_ENV = ("CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID", "CODEX_SESSION_ID")
 THREAD_LIMIT = 8
 # Message ids are uuid4 hex. A shorter reference must have MIN_PREFIX characters, so a typo of
 # one or two characters cannot match a message by chance.
@@ -357,6 +362,7 @@ class Mesh:
             thread=str(original.get("thread", msg_id)),
             hop=self._next_hop(original),
             done=done,
+            parent=original,
         )
 
     def status(self, target_ref: str) -> dict[str, Any]:
@@ -389,9 +395,67 @@ class Mesh:
         }
 
     def _next_hop(self, parent: dict[str, Any]) -> int:
-        """The hop of a message that answers parent: one more if it is quick, else zero."""
+        """The hop of a message that answers parent: one more if it is quick, else zero. The
+        owner's reset of the two sessions after parent also gives zero."""
+        if self._reset_since(parent):
+            return 0
         quick = self.clock() - float(parent.get("sent_at", 0.0)) < LOOP_GAP_S
         return int(parent.get("hop", 0)) + 1 if quick else 0
+
+    def _reset_since(self, parent: dict[str, Any]) -> bool:
+        pair = sorted([str(parent.get("from")), str(parent.get("to"))])
+        sent = float(parent.get("sent_at", 0.0))
+        try:
+            lines = self.ledger.path.with_name(LOOP_RESETS).read_text().splitlines()
+        except OSError:
+            return False
+        for line in lines:
+            try:
+                entry = json.loads(line)
+            except ValueError:
+                continue
+            if isinstance(entry, dict) and entry.get("pair") == pair:
+                at = entry.get("at")
+                # Strictly later: the first message after the reset is sent in the same second.
+                if isinstance(at, int | float) and at > sent:
+                    return True
+        return False
+
+    def reset_loop(self, first: str, second: str, env: Mapping[str, str]) -> str:
+        """Start the loop count between two sessions again at their next message. Refuses in an
+        agent session, as a guard against a mistake: a process of this user can still write the
+        file."""
+        if any(env.get(name) for name in AGENT_ENV):
+            raise PeerError("Only the owner resets the loop count, from a terminal. Ask the user.")
+        peers = []
+        for ref in (first, second):
+            peer = self.registry.resolve(ref)
+            if peer is None:
+                raise PeerError(f"No live peer has the name or id {ref!r}.")
+            peers.append(peer)
+        if peers[0].id == peers[1].id:
+            raise PeerError("Name two different sessions.")
+        entry = {"pair": sorted(p.id for p in peers), "at": self.clock()}
+        with self.ledger.locked():
+            paths.ensure_private_dir(self.ledger.path.parent)
+            with self.ledger.path.with_name(LOOP_RESETS).open("a") as fh:
+                fh.write(json.dumps(entry) + "\n")
+        return (
+            f"The loop count between {peers[0].name} and {peers[1].name} starts again at their "
+            "next message."
+        )
+
+    def _loop_refusal(self, parent: dict[str, Any]) -> str:
+        ends = float(parent.get("sent_at", 0.0)) + LOOP_GAP_S
+        wait = max(1, int(ends - self.clock()) + 1)
+        at = time.strftime("%H:%M:%S %Z", time.localtime(ends))
+        return (
+            f"loop limit: {MAX_HOP} messages in this thread answered each other in quick "
+            f"sequence. The limit ends at {at}, in {wait} seconds. This is 2 minutes after the "
+            "last message from the peer. Send the message after that time. To continue before "
+            "that time, ask the user to run `peers loop reset <your name> <peer name>` in a "
+            "terminal. Do not send the message through a different channel."
+        )
 
     def full_id(self, ref: str, *, to: str | None = None) -> str:
         """The message id that ref names. Frames show ids shortened to SHORT_ID characters.
@@ -501,6 +565,7 @@ class Mesh:
         thread: str | None = None,
         hop: int = 0,
         done: bool = False,
+        parent: dict[str, Any] | None = None,
     ) -> SendResult:
         target = self.registry.resolve(target_ref)
         if target is None:
@@ -525,6 +590,8 @@ class Mesh:
             if parent is not None:
                 thread = str(parent.get("thread", parent["id"]))
                 hop = self._next_hop(parent)
+        if parent is not None and hop >= MAX_HOP:
+            return self._refused(me, target.id, target.name, kind, self._loop_refusal(parent))
         try:
             msg = new_message(
                 me,
@@ -538,6 +605,8 @@ class Mesh:
                 broadcast=broadcast,
                 msg_id=msg_id,
                 done=done,
+                # The other machine counts the thread itself and learns of the reset from this.
+                loop_reset=parent is not None and self._reset_since(parent),
             )
         except EnvelopeError as exc:
             return self._refused(me, target.id, target.name, kind, str(exc))
@@ -673,6 +742,13 @@ class Mesh:
             return self._refused(sender, target.id, target.name, kind, note)
         latest = self._causal_parent(sender, target, any_outcome=True)
         parent = parent or latest
+        # The owner of the other machine reset the count there. This machine takes its word,
+        # as it takes the sender's host from the connection.
+        loop_reset = record.get("loop_reset") is True
+        hops = [] if loop_reset else [(self._next_hop(p), p) for p in (parent, latest) if p]
+        hop, counted = max(hops, key=lambda h: h[0], default=(0, None))
+        if counted is not None and hop >= MAX_HOP:
+            return self._refused(sender, target.id, target.name, kind, self._loop_refusal(counted))
         try:
             msg = new_message(
                 sender,
@@ -682,7 +758,8 @@ class Mesh:
                 record["urgency"],
                 in_reply_to=in_reply_to,
                 thread=str(parent.get("thread", parent["id"])) if parent else None,
-                hop=max((self._next_hop(p) for p in (parent, latest) if p), default=0),
+                hop=hop,
+                loop_reset=loop_reset,
                 broadcast=record["broadcast"],
                 msg_id=msg_id,
                 done=record["done"],

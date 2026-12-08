@@ -50,7 +50,7 @@ from peermesh.registry import (
     remote_peer,
     repo_tag,
 )
-from peermesh.service import OUTBOX, RATE_LIMIT, RATE_WINDOW_S, THREAD_LIMIT, Mesh
+from peermesh.service import AGENT_ENV, OUTBOX, RATE_LIMIT, RATE_WINDOW_S, THREAD_LIMIT, Mesh
 
 PROTOCOL = 1
 # A message body is at most 8 KiB, and JSON can escape each byte of it in six.
@@ -111,7 +111,7 @@ _OPEN = ("pending", "queued", "sending")
 # What can follow an answer. A refusal cannot: it would drop the message from the history that
 # the loop limit reads.
 _LATE = ("delivered", "injected", "undelivered")
-_AGENT_ENV = ("CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID", "CODEX_SESSION_ID")
+_AGENT_ENV = AGENT_ENV
 # All that a link started by a session start takes from that session. The link outlives the
 # session, so it must not keep its identity or its AWS credentials.
 _SESSION_ENV = ("HOME", "USER", "LOGNAME", "LANG", "LC_ALL", "LC_CTYPE")
