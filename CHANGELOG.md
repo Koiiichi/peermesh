@@ -4,7 +4,7 @@
 
 ### Added
 
-- `peers loop reset <session> <session>` starts the loop count between two sessions again at their next message, so an exchange that you approved can go on before the 2-minute pause. Run it in your own terminal: it refuses to run in an agent session. When one session is on the other side of a bridge, the next message carries the reset, and the receiving machine starts its own count again. A machine that runs an older version ignores the mark and can still refuse.
+- `peers loop reset <session> <session>` starts the loop count between two sessions again at their next message, so an exchange that you approved can go on before the 2-minute pause. Run it in your own terminal: it refuses to run in an agent session. The first message that passes uses the reset up. When one session is on the other side of a bridge, a message from the session on this machine carries the reset, and the receiving machine starts its own count again; for a message from the other session, run the command on that machine. A machine that runs an older version ignores the mark and can still refuse.
 
 ### Changed
 

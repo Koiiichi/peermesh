@@ -311,6 +311,15 @@ def test_an_owner_reset_lets_the_next_message_pass_once(world: World) -> None:
     assert record is not None and record["hop"] == 1 and "loop_reset" not in record
 
 
+def test_a_reset_is_used_up_by_the_first_message_that_passes(world: World) -> None:
+    last, answering, other = _reach_loop_limit(world)
+    world.mesh.reset_loop(answering.name, other.name, {})
+    assert world.mesh.reply(answering, last, "The approved fix.").status != "refused"
+    world.now[0] += 1
+    again = world.mesh.reply(answering, last, "A second answer to the same old message.")
+    assert again.status == "refused" and "loop limit" in again.note
+
+
 def test_a_reset_before_the_last_message_does_not_count(world: World) -> None:
     a, b = world.peers["ca"], world.peers["xa"]
     world.mesh.reset_loop(a.name, b.name, {})
