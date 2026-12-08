@@ -666,6 +666,13 @@ def test_a_reset_on_this_machine_goes_out_with_the_next_message(mesh: Mesh, me: 
     assert item.id == res.msg_id and item.record["loop_reset"] is True
 
 
+def test_a_reset_with_a_remote_session_names_the_direction_it_covers(mesh: Mesh, me: Peer) -> None:
+    _show()
+    note = mesh.reset_loop(me.name, OTHER_NAME, {})
+    assert f"This covers a message from {me.name}." in note
+    assert f"run this command on {HOST} too" in note
+
+
 def test_a_low_hop_from_the_far_side_does_not_reset_the_loop_count(mesh: Mesh, me: Peer) -> None:
     _show()
     mesh.ingest(_sender(), _wire(id="m0", thread="m0", kind="request"))

@@ -403,23 +403,33 @@ class Mesh:
         return int(parent.get("hop", 0)) + 1 if quick else 0
 
     def _reset_since(self, parent: dict[str, Any]) -> bool:
+        """Whether the owner reset the loop count of parent's two sessions after parent, and no
+        message between them passed since: the first message after a reset uses it up."""
         pair = sorted([str(parent.get("from")), str(parent.get("to"))])
         sent = float(parent.get("sent_at", 0.0))
         try:
             lines = self.ledger.path.with_name(LOOP_RESETS).read_text().splitlines()
         except OSError:
             return False
+        resets = []
         for line in lines:
             try:
                 entry = json.loads(line)
             except ValueError:
                 continue
-            if isinstance(entry, dict) and entry.get("pair") == pair:
-                at = entry.get("at")
-                # Strictly later: the first message after the reset is sent in the same second.
-                if isinstance(at, int | float) and at > sent:
-                    return True
-        return False
+            at = entry.get("at") if isinstance(entry, dict) else None
+            # Strictly later: the first message after the reset is sent in the same second.
+            if entry.get("pair") == pair and isinstance(at, int | float) and at > sent:
+                resets.append(float(at))
+        if not resets:
+            return False
+        reset = max(resets)
+        return not any(
+            sorted([str(e.get("from")), str(e.get("to"))]) == pair
+            and e.get("outcome") in SENT_OUTCOMES
+            and float(e.get("sent_at", 0.0)) >= reset
+            for e in self.ledger.latest()
+        )
 
     def reset_loop(self, first: str, second: str, env: Mapping[str, str]) -> str:
         """Start the loop count between two sessions again at their next message. Refuses in an
@@ -440,10 +450,22 @@ class Mesh:
             paths.ensure_private_dir(self.ledger.path.parent)
             with self.ledger.path.with_name(LOOP_RESETS).open("a") as fh:
                 fh.write(json.dumps(entry) + "\n")
-        return (
+        note = (
             f"The loop count between {peers[0].name} and {peers[1].name} starts again at their "
             "next message."
         )
+        # The other machine checks its own sends before they cross, and learns of this reset
+        # only from a message that crosses from here.
+        local = [p for p in peers if not p.remote_host]
+        remote = [p for p in peers if p.remote_host]
+        if remote and local:
+            note += (
+                f" This covers a message from {local[0].name}. For a message from"
+                f" {remote[0].name}, run this command on {remote[0].remote_host} too."
+            )
+        elif remote:
+            note += f" Both sessions are on {remote[0].remote_host}: run this command there."
+        return note
 
     def _loop_refusal(self, parent: dict[str, Any]) -> str:
         ends = float(parent.get("sent_at", 0.0)) + LOOP_GAP_S
