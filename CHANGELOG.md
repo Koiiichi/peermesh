@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Added
+
+- `peers loop reset <session> <session>` starts the loop count between two sessions again at their next message, so an exchange that you approved can go on before the 2-minute pause. Run it in your own terminal: it refuses to run in an agent session. When one session is on the other side of a bridge, the next message carries the reset, and the receiving machine starts its own count again. A machine that runs an older version ignores the mark and can still refuse.
+
+### Changed
+
+- The loop-limit refusal says when the limit ends, for example `The limit ends at 15:45:08 PST, in 47 seconds`, and that the user can reset it. It told the agent only to stop and ask the user, though a 2-minute pause after the peer's last message ends the limit.
+
 ### Fixed
 
 - A message for a Claude Code session waits while a subagent of that session calls tools, and reaches the session at its own next tool call or prompt. Claude Code runs the session's hooks for the tool calls of its subagents too, so the post-tool hook gave the subagent the message and marked it `injected`. The subagent did not act on it and the session never saw it: a main session lost five messages to its subagents in 20 minutes. peermesh tells a subagent's call by the `agent_id` field of the hook input, which Claude Code sets only inside a subagent.

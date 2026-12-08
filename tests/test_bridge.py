@@ -628,6 +628,44 @@ def test_made_up_thread_ids_do_not_escape_the_rate_limit(mesh: Mesh, me: Peer) -
     assert results[-1].status == "refused" and "rate limit" in results[-1].note
 
 
+def _quick_exchange(mesh: Mesh, me: Peer) -> str:
+    """Ingest and answer messages until the next answer from the far side reaches the limit.
+    Returns the last message that this side sent."""
+    _show()
+    mesh.ingest(_sender(), _wire(id="m0", thread="m0", kind="request"))
+    last = mesh.reply(me, "m0", "Answer 0.").msg_id
+    for n in range(1, service.MAX_HOP // 2):
+        wire = _wire(id=f"m{n}", kind="reply", in_reply_to=last, thread="m0")
+        assert mesh.ingest(_sender(), wire).status != "refused"
+        last = mesh.reply(me, f"m{n}", f"Answer {n}.").msg_id
+    assert last is not None
+    return last
+
+
+def test_a_quick_answer_from_the_far_side_gets_the_timed_refusal(mesh: Mesh, me: Peer) -> None:
+    last = _quick_exchange(mesh, me)
+    wire = _wire(id="late", kind="reply", in_reply_to=last, thread="m0")
+    result = mesh.ingest(_sender(), wire)
+    assert result.status == "refused" and "The limit ends at" in result.note
+
+
+def test_a_reset_mark_from_the_far_side_starts_the_count_again(mesh: Mesh, me: Peer) -> None:
+    last = _quick_exchange(mesh, me)
+    wire = _wire(id="late", kind="reply", in_reply_to=last, thread="m0") | {"loop_reset": True}
+    assert mesh.ingest(_sender(), wire).status == "pending"
+    record = mesh.ledger.find("late")
+    assert record is not None and record["hop"] == 0 and record["loop_reset"] is True
+
+
+def test_a_reset_on_this_machine_goes_out_with_the_next_message(mesh: Mesh, me: Peer) -> None:
+    _show()
+    mesh.ingest(_sender(), _wire(id="m0", thread="m0", kind="request"))
+    mesh.reset_loop(me.name, OTHER_NAME, {})
+    res = mesh.reply(me, "m0", "The approved fix.")
+    [item] = mesh.outbox(HOST).waiting(OUTBOX)
+    assert item.id == res.msg_id and item.record["loop_reset"] is True
+
+
 def test_a_low_hop_from_the_far_side_does_not_reset_the_loop_count(mesh: Mesh, me: Peer) -> None:
     _show()
     mesh.ingest(_sender(), _wire(id="m0", thread="m0", kind="request"))

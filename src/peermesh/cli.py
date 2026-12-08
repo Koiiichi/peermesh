@@ -263,6 +263,11 @@ def _parser() -> argparse.ArgumentParser:
     br_dial = bridge.add_parser("dial", help="start serve through tmux and pass the bytes on")
     br_dial.add_argument("--peer-host", required=True, help="the label of the connecting machine")
     br_dial.add_argument("--tmux-socket", required=True)
+    loop = sub.add_parser("loop", help="the loop limit between two sessions")
+    loop_action = loop.add_subparsers(dest="action", required=True)
+    reset = loop_action.add_parser("reset", help="start their loop count again, from a terminal")
+    reset.add_argument("first", help="the name or id of one session")
+    reset.add_argument("second", help="the name or id of the other session")
     sub.add_parser("doctor")
     ins = sub.add_parser("install")
     ins.add_argument("--dry-run", action="store_true")
@@ -286,6 +291,9 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.cmd == "bridge":
             return _bridge(args, mesh)
+        if args.cmd == "loop":
+            print(mesh.reset_loop(args.first, args.second, os.environ))
+            return 0
         if args.cmd == "log":
             entries = mesh.ledger.latest()[-args.limit :]
             _print(args, entries, [_log_line(e) for e in entries])

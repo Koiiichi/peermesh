@@ -46,6 +46,8 @@ class Message:
     broadcast: bool = False
     # Set on a reply when its sender reports that the requested work is complete.
     done: bool = False
+    # Set on the first message after the owner reset the loop count of its two sessions.
+    loop_reset: bool = False
 
     @classmethod
     def from_json(cls, data: dict[str, Any]) -> Message:
@@ -65,6 +67,7 @@ class Message:
             ts=str(data.get("ts", "")),
             broadcast=bool(data.get("broadcast", False)),
             done=bool(data.get("done", False)),
+            loop_reset=data.get("loop_reset") is True,
         )
 
     def to_json(self) -> dict[str, Any]:
@@ -85,6 +88,8 @@ class Message:
             "ts": self.ts,
             "broadcast": self.broadcast,
             "done": self.done,
+            # Only when set, so a record of an older version and of this one read alike.
+            **({"loop_reset": True} if self.loop_reset else {}),
         }
 
 
@@ -102,6 +107,7 @@ def new_message(
     msg_id: str | None = None,
     done: bool = False,
     sent: str | None = None,
+    loop_reset: bool = False,
 ) -> Message:
     if kind not in KINDS:
         raise EnvelopeError(f"The kind {kind!r} is not valid. Use one of: {', '.join(KINDS)}.")
@@ -141,6 +147,7 @@ def new_message(
         ts=sent or datetime.now(UTC).isoformat(timespec="seconds"),
         broadcast=broadcast,
         done=done,
+        loop_reset=loop_reset,
     )
 
 

@@ -3,13 +3,14 @@ from __future__ import annotations
 import gzip
 import json
 import os
+import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
 import pytest
 
-from peermesh import identity, paths, service, text
+from peermesh import cli, identity, paths, service, text
 from peermesh.envelope import Message
 from peermesh.errors import PeerError
 from peermesh.ledger import Ledger
@@ -256,6 +257,88 @@ def test_hop_limit_stops_ping_pong(world: World) -> None:
             break
         last = r.msg_id
     assert statuses[-1] == "refused" and len(statuses) == 8
+
+
+def _reach_loop_limit(world: World) -> tuple[str, Peer, Peer]:
+    """Run a quick exchange until the loop limit refuses it. Returns the last message that
+    passed, the session that must answer it, and the other one."""
+    a, b = world.peers["ca"], world.peers["xa"]
+    [res] = world.mesh.send(a, "codex-a", "question 0")
+    last = res.msg_id
+    senders = [b, a]
+    for i in range(1, 10):
+        world.now[0] += 20
+        assert last is not None
+        r = world.mesh.reply(senders[i % 2 == 0], last, f"answer {i}")
+        if r.status == "refused":
+            return last, senders[i % 2 == 0], senders[i % 2 == 1]
+        last = r.msg_id
+    raise AssertionError("the loop limit did not refuse")
+
+
+def test_the_loop_refusal_says_when_the_limit_ends(world: World) -> None:
+    last, answering, _ = _reach_loop_limit(world)
+    record = world.mesh.ledger.find(last)
+    assert record is not None
+    ends = float(record["sent_at"]) + service.LOOP_GAP_S
+    r = world.mesh.reply(answering, last, "one more answer")
+    clock = time.strftime("%H:%M:%S %Z", time.localtime(ends))
+    assert r.status == "refused"
+    assert f"The limit ends at {clock}, in {int(ends - world.now[0]) + 1} seconds." in r.note
+    assert "peers loop reset" in r.note
+
+
+def test_a_new_send_is_refused_until_the_limit_ends_and_then_passes(world: World) -> None:
+    last, answering, other = _reach_loop_limit(world)
+    [early] = world.mesh.send(answering, other.name, "A fix.", "request")
+    assert early.status == "refused" and "The limit ends at" in early.note
+    world.now[0] += service.LOOP_GAP_S
+    [late] = world.mesh.send(answering, other.name, "A fix.", "request")
+    assert late.status != "refused"
+
+
+def test_an_owner_reset_lets_the_next_message_pass_once(world: World) -> None:
+    last, answering, other = _reach_loop_limit(world)
+    note = world.mesh.reset_loop(answering.name, other.name, {})
+    assert answering.name in note and other.name in note
+    r = world.mesh.reply(answering, last, "The approved fix.")
+    assert r.status != "refused"
+    record = world.mesh.ledger.find(str(r.msg_id))
+    assert record is not None and record["hop"] == 0 and record["loop_reset"] is True
+    world.now[0] += 20
+    again = world.mesh.reply(other, str(r.msg_id), "It works now.")
+    record = world.mesh.ledger.find(str(again.msg_id))
+    assert record is not None and record["hop"] == 1 and "loop_reset" not in record
+
+
+def test_a_reset_before_the_last_message_does_not_count(world: World) -> None:
+    a, b = world.peers["ca"], world.peers["xa"]
+    world.mesh.reset_loop(a.name, b.name, {})
+    world.now[0] += 1
+    last, answering, _ = _reach_loop_limit(world)
+    assert world.mesh.reply(answering, last, "one more answer").status == "refused"
+
+
+@pytest.mark.parametrize("name", ["CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID", "CODEX_SESSION_ID"])
+def test_an_agent_session_does_not_reset_the_loop_count(world: World, name: str) -> None:
+    with pytest.raises(PeerError, match="owner"):
+        world.mesh.reset_loop("claude-a", "codex-a", {name: "s1"})
+    assert not world.mesh.ledger.path.with_name(service.LOOP_RESETS).exists()
+
+
+@pytest.mark.parametrize(("first", "second"), [("nobody", "codex-a"), ("claude-a", "claude-a")])
+def test_a_reset_names_two_live_sessions(world: World, first: str, second: str) -> None:
+    with pytest.raises(PeerError):
+        world.mesh.reset_loop(first, second, {})
+
+
+def test_the_reset_command_refuses_in_an_agent_session(
+    world: World, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    monkeypatch.setenv("CODEX_THREAD_ID", "t1")
+    cli.main(["loop", "reset", "claude-a", "codex-a"])
+    assert "owner" in capsys.readouterr().err
+    assert not paths.home().joinpath(service.LOOP_RESETS).exists()
 
 
 def test_rate_limit(world: World) -> None:
