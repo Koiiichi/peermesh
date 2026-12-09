@@ -56,6 +56,8 @@ CAUSAL_WINDOW_S = 900.0
 LOOP_GAP_S = 120.0
 # Each line holds the ids of two sessions and the time when the owner reset their loop count.
 LOOP_RESETS = "loop-resets.jsonl"
+# Shorter than the time that the ledger keeps a recent message in its active file.
+RESET_LIFE_S = 900.0
 AGENT_ENV = ("CLAUDE_CODE_SESSION_ID", "CODEX_THREAD_ID", "CODEX_SESSION_ID")
 THREAD_LIMIT = 8
 # Message ids are uuid4 hex. A shorter reference must have MIN_PREFIX characters, so a typo of
@@ -411,15 +413,19 @@ class Mesh:
             lines = self.ledger.path.with_name(LOOP_RESETS).read_text().splitlines()
         except OSError:
             return False
+        now = self.clock()
         resets = []
         for line in lines:
             try:
                 entry = json.loads(line)
             except ValueError:
                 continue
-            at = entry.get("at") if isinstance(entry, dict) else None
-            # Strictly later: the first message after the reset is sent in the same second.
-            if entry.get("pair") == pair and isinstance(at, int | float) and at > sent:
+            if not isinstance(entry, dict) or entry.get("pair") != pair:
+                continue
+            at = entry.get("at")
+            # Strictly later: the first message after the reset is sent in the same second. A
+            # reset lasts while the message that used it up stays in the active ledger.
+            if isinstance(at, int | float) and sent < at and now - at < RESET_LIFE_S:
                 resets.append(float(at))
         if not resets:
             return False

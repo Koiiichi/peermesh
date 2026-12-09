@@ -320,6 +320,24 @@ def test_a_reset_is_used_up_by_the_first_message_that_passes(world: World) -> No
     assert again.status == "refused" and "loop limit" in again.note
 
 
+def test_a_reset_lasts_15_minutes(world: World) -> None:
+    last, answering, other = _reach_loop_limit(world)
+    world.mesh.reset_loop(answering.name, other.name, {})
+    world.now[0] += service.RESET_LIFE_S
+    record = world.mesh.ledger.find(last)
+    assert record is not None
+    # Past the loop gap too, so the limit itself has ended; the reset adds nothing.
+    assert world.mesh._reset_since(record) is False
+
+
+@pytest.mark.parametrize("line", ["null", "[]", '"text"', "7", "not json"])
+def test_a_reset_line_with_a_wrong_shape_is_skipped(world: World, line: str) -> None:
+    last, answering, other = _reach_loop_limit(world)
+    world.mesh.ledger.path.with_name(service.LOOP_RESETS).write_text(line + "\n")
+    world.mesh.reset_loop(answering.name, other.name, {})
+    assert world.mesh.reply(answering, last, "The approved fix.").status != "refused"
+
+
 def test_a_reset_before_the_last_message_does_not_count(world: World) -> None:
     a, b = world.peers["ca"], world.peers["xa"]
     world.mesh.reset_loop(a.name, b.name, {})
