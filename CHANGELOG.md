@@ -1,6 +1,20 @@
 # Changelog
 
-## Unreleased
+## 0.5.13 — 2026-12-08
+
+The loop-limit refusal says when the limit ends, `peers loop reset` lets you continue an exchange that you approved, and a message for a Claude Code session no longer goes to one of its subagents.
+
+### Upgrade
+
+1. Pull: `git pull`. The hooks, the Codex rule and the `AGENTS.md` block are the same as in 0.5.12, so you don't need to run `peers install`, and Codex does not ask you to trust the hooks again.
+2. If you use the Codex plugin, run `codex plugin add peermesh@peermesh` to show the new version; its hooks and tools are unchanged.
+3. Nothing else for a running session: each peermesh tool call and hook runs this version from its next call.
+4. If you use the bridge, update peermesh on both machines, so that each one honors a reset from the other. Then, from a terminal on the machine where you set up the bridge, run `peers bridge off`, and `peers bridge on <host>` for each host that was on, so that both bridge processes run this version. `off` marks each message that still waits as undelivered, so run it while no session sends to a remote peer and `peers bridge status` shows 0 waiting for every host.
+
+### Known limits
+
+- Two messages sent at the same instant can both use one reset, and a send whose inbox or outbox write fails also uses it up.
+- A machine trusts the reset mark on a message from the other machine. A message that carries the mark and waits in the bridge's queue for hours still arrives with its count started again.
 
 ### Added
 
