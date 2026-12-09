@@ -430,9 +430,11 @@ class Mesh:
         if not resets:
             return False
         reset = max(resets)
+        # A message with a hop passed the checks, whatever became of it later: an outcome of
+        # undelivered must not give the reset back. A refusal record has no hop.
         return not any(
             sorted([str(e.get("from")), str(e.get("to"))]) == pair
-            and e.get("outcome") in SENT_OUTCOMES
+            and "hop" in e
             and float(e.get("sent_at", 0.0)) >= reset
             for e in self.ledger.latest()
         )

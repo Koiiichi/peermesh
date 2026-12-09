@@ -338,6 +338,18 @@ def test_a_reset_line_with_a_wrong_shape_is_skipped(world: World, line: str) -> 
     assert world.mesh.reply(answering, last, "The approved fix.").status != "refused"
 
 
+@pytest.mark.parametrize("outcome", ["undelivered", "refused"])
+def test_a_reset_stays_used_up_when_its_message_fails_later(world: World, outcome: str) -> None:
+    last, answering, other = _reach_loop_limit(world)
+    world.mesh.reset_loop(answering.name, other.name, {})
+    first = world.mesh.reply(answering, last, "The approved fix.")
+    with world.mesh.ledger.locked():
+        world.mesh.ledger.append({"id": first.msg_id, "outcome": outcome, "at": world.now[0]})
+    world.now[0] += 1
+    again = world.mesh.reply(answering, last, "A second answer to the same old message.")
+    assert again.status == "refused" and "loop limit" in again.note
+
+
 def test_a_reset_before_the_last_message_does_not_count(world: World) -> None:
     a, b = world.peers["ca"], world.peers["xa"]
     world.mesh.reset_loop(a.name, b.name, {})
