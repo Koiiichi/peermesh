@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- The bridge keeps its connection when a line from the other machine is not a frame, and skips that line. Session Manager can lose a newline under load, which joins two frames into one bad line, and each such line ended the connection: a busy bridge reconnected about 30 times in 8 minutes, and each message that crossed waited for a reconnect. The machine that skipped a line asks the other one to send again its peer list, each message without an answer and each open outcome, at once and not after the 45-second wait for an answer. A final outcome is not sent again. Eight bad lines in a row still end the connection. Both machines need this version: an older one ignores the request, and its messages then go again after the 45-second wait.
+
+### Added
+
+- `link.log` on each machine records each skipped line, with its length and the reason but not its text, and the reason each connection ended. The link file kept only the last reason, which the next connection cleared.
+
 ## 0.5.13 — 2026-12-08
 
 The loop-limit refusal says when the limit ends, `peers loop reset` lets you continue an exchange that you approved, and a message for a Claude Code session no longer goes to one of its subagents.

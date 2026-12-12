@@ -797,18 +797,70 @@ def test_another_protocol_ends_the_connection_with_a_reason(mesh: Mesh, far: Far
     assert "protocol 99" in far.session.error
 
 
-def test_a_frame_that_is_too_large_ends_the_connection(mesh: Mesh, far: FarSide) -> None:
+def test_a_frame_that_is_too_large_is_skipped(mesh: Mesh, me: Peer, far: FarSide) -> None:
     far.hello()
     far.raw(bridge.MARK + b"A" * (bridge.MAX_LINE + 1) + b"\n")
-    far.thread.join(5)
-    assert "too large" in far.session.error
+    far.next("resync")
+    assert _msg_answer(far, _wire())["outcome"] == "pending"
+    assert far.session.error == ""
 
 
-def test_a_marked_line_that_is_not_a_frame_ends_the_connection(mesh: Mesh, far: FarSide) -> None:
+def test_a_marked_line_that_is_not_a_frame_is_skipped(mesh: Mesh, me: Peer, far: FarSide) -> None:
     far.hello()
-    far.raw(bridge.MARK + b"not base64!\n")
+    # Two frames that lost the newline between them, as a Session Manager stream gave them.
+    far.raw(bridge.MARK + b"eyJ0eXBlIjogInBpbmcifQ==" + bridge.MARK + b"eyJ0eXBlIjogInBpbmcifQ==\n")
+    far.next("resync")
+    assert _msg_answer(far, _wire())["outcome"] == "pending"
+    assert far.session.error == ""
+
+
+def test_bad_frames_in_a_row_end_the_connection(mesh: Mesh, far: FarSide) -> None:
+    far.hello()
+    far.raw((bridge.MARK + b"not base64!\n") * bridge.MAX_BAD_FRAMES)
     far.thread.join(5)
-    assert "bad frame" in far.session.error
+    assert f"{bridge.MAX_BAD_FRAMES} bad frames in a row" in far.session.error
+
+
+def test_a_good_frame_starts_the_count_of_bad_frames_again(mesh: Mesh, far: FarSide) -> None:
+    far.hello()
+    for _ in range(2):
+        far.raw((bridge.MARK + b"not base64!\n") * (bridge.MAX_BAD_FRAMES - 1))
+        far.send({"type": "ping"})
+    far.next("peers")
+    far.thread.join(0.5)
+    assert far.thread.is_alive() and far.session.error == ""
+
+
+def test_a_bad_frame_and_the_end_go_to_the_log_without_the_line(mesh: Mesh, far: FarSide) -> None:
+    far.hello()
+    far.raw(bridge.MARK + b"secret!\n")
+    far.next("resync")
+    far.close()
+    log = (paths.bridge_dir(HOST) / bridge.LINK_LOG).read_text()
+    assert "skipped a bad frame of 12 bytes" in log
+    assert "connection ended" in log
+    assert "secret" not in log
+
+
+def test_a_resync_sends_the_waiting_messages_and_the_peer_list_again(
+    mesh: Mesh, me: Peer, far: FarSide
+) -> None:
+    _show()
+    [res] = mesh.send(me, OTHER_NAME, "Tests pass.", "request")
+    far.hello()
+    assert far.next("msg")["message"]["id"] == res.msg_id
+    far.send({"type": "resync"})
+    # Sooner than the wait for an answer, which is 45 seconds.
+    assert far.next("msg", timeout=2.0)["message"]["id"] == res.msg_id
+    assert far.next("peers", timeout=2.0)["peers"][0]["id"] == me.id
+
+
+def test_a_resync_reports_an_open_outcome_again(mesh: Mesh, me: Peer, far: FarSide) -> None:
+    # The far side heard "pending" in the answer, so no outcome goes until it changes.
+    assert _msg_answer(far, _wire())["outcome"] == "pending"
+    far.send({"type": "resync"})
+    frame = far.next("outcome", timeout=2.0)
+    assert (frame["id"], frame["outcome"]) == ("m1", "pending")
 
 
 def test_the_lines_of_session_manager_are_skipped(mesh: Mesh, me: Peer, far: FarSide) -> None:

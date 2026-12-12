@@ -75,6 +75,9 @@ BACKOFF_MAX_S = 60.0
 WORKERS = 4
 # Frames that can wait for the writer. More means that the other machine stopped reading.
 MAX_QUEUED = 1024
+# A Session Manager stream can lose a newline, which joins two frames into one bad line. More bad
+# lines than this in a row mean that the stream carries no frames at all.
+MAX_BAD_FRAMES = 8
 STOP_WAIT_S = 10.0
 # Longer than a process check and a stop, the most that a holder of a host lock does.
 LOCK_WAIT_S = 60.0
@@ -322,6 +325,7 @@ class Session:
         except (_Closed, OSError) as exc:
             self.error = str(exc)
         finally:
+            self._log(f"connection ended: {self.error or 'stopped'}")
             self._pool.shutdown(wait=False, cancel_futures=True)
             with contextlib.suppress(queue.Full):
                 self._outgoing.put_nowait(None)
@@ -331,7 +335,9 @@ class Session:
 
     def _read(self) -> None:
         """Queue each frame, and skip each line without the mark. A marked line that is not a
-        frame ends the connection: the two sides no longer agree where a frame starts."""
+        frame is skipped too, because the next newline starts a frame again; the other machine
+        then sends again what it may have lost."""
+        bad = 0
         while True:
             line = self._reader.readline(MAX_LINE + 1)
             if not line:
@@ -345,8 +351,20 @@ class Session:
                 if not isinstance(frame, dict) or not frame:
                     raise ValueError("a frame is not a JSON object")
             except ValueError as exc:
-                self.error = f"bad frame: {exc}"
-                break
+                bad += 1
+                # The length only: the line holds the text of messages.
+                self._log(f"skipped a bad frame of {len(line)} bytes: {exc}")
+                if bad >= MAX_BAD_FRAMES:
+                    self.error = f"{bad} bad frames in a row, the last: {exc}"
+                    break
+                if self.connected:
+                    try:
+                        self._send({"type": "resync"})
+                    except _Closed as closed:
+                        self.error = str(closed)
+                        break
+                continue
+            bad = 0
             self._frames.put(frame)
         self._frames.put(None)
 
@@ -392,10 +410,26 @@ class Session:
             self._on_ack(frame)
         elif kind == "outcome":
             self._on_outcome(frame)
+        elif kind == "resync":
+            self._resync()
         elif kind == "bye":
             (self.folder / PEERS_FILE).unlink(missing_ok=True)
             raise _Closed(f"{self.host} turned the bridge off")
         self._write_link(connected=True)
+
+    def _resync(self) -> None:
+        """The other machine skipped a bad frame from here, which can be any frame. Send again
+        now what it may lack: the peer list, each message without an answer, and each open
+        outcome. A final outcome already left `_open` and is not sent again."""
+        self._peers = None
+        self._last_peers = 0.0
+        # Not a first send, so the pacing does not count it again.
+        self._sent = dict.fromkeys(self._sent, 0.0)
+        for msg_id in list(self._open):
+            self._open[msg_id] = ""
+
+    def _log(self, text: str) -> None:
+        _log_line(self.host, f"{time.ctime()} {text}\n", wait=False)
 
     def _take(self, record: Any) -> None:
         if not _valid_message(record):
@@ -1083,10 +1117,14 @@ def _restore_link(host: str, env: Mapping[str, str]) -> None:
 
 
 def _log_failure(host: str, failure: object, *, wait: bool = True) -> None:
-    """Add `failure` to the log of `host`. With `wait` False, a busy log lock costs the rotation
+    """Add a failed autostart to the log of `host`."""
+    _log_line(host, f"{time.ctime()} autostart failed: {_printable(failure)}\n", wait=wait)
+
+
+def _log_line(host: str, line: str, *, wait: bool = True) -> None:
+    """Add `line` to the log of `host`. With `wait` False, a busy log lock costs the rotation
     and no time, for a caller with a short time limit."""
     log = paths.bridge_dir(host) / LINK_LOG
-    line = f"{time.ctime()} autostart failed: {_printable(failure)}\n"
 
     def append() -> None:
         with log.open("a") as fh:
