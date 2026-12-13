@@ -16,6 +16,7 @@ import base64
 import contextlib
 import fcntl
 import functools
+import hashlib
 import json
 import os
 import queue
@@ -65,7 +66,7 @@ MAX_LINE = len(MARK) + (MAX_FRAME * 4) // 3 + 8
 # the first one of a long line, so no line on the wire is as long as one piece.
 WIRE_LIMIT = 1000
 # Characters of a frame's base64 in one part. The part's own line stays within WIRE_LIMIT.
-PART_DATA = 640
+PART_DATA = 560
 MAX_PARTS = (MAX_LINE + PART_DATA - 1) // PART_DATA
 # One resync request in this time. A resync sends the peer list again, and a list that arrives
 # damaged each time must not start a loop.
@@ -117,6 +118,7 @@ _PEER_ID = re.compile(r"(claude|codex):[A-Za-z0-9_.-]{1,128}")
 _NAME = re.compile(r"[A-Za-z0-9_.-]{1,64}")
 _MSG_ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
 _PART_ID = re.compile(r"[0-9a-f]{32}")
+_DIGEST = re.compile(r"[0-9a-f]{64}")
 _REPO = re.compile(r"[0-9a-f]{16}")
 _CAPABILITY = re.compile(r"[a-z_]{1,32}")
 # The fields of a peer list entry that every version sends.
@@ -309,8 +311,9 @@ class Session:
         self._last_frame = clock()
         self._last_ping = 0.0
         self._last_peers = 0.0
-        # The parts of the frame that arrives now: its id, and the data of each part so far.
+        # The parts of the frame that arrives now: its id, its digest, and the data so far.
         self._part_id = ""
+        self._part_sum = ""
         self._part_data: list[str] = []
         # Set by the reader thread and cleared by the tick.
         self._resync_wanted = False
@@ -393,6 +396,7 @@ class Session:
             lines = [MARK + encoded.encode() + b"\n"]
         else:
             part_id = uuid.uuid4().hex
+            digest = hashlib.sha256(encoded.encode()).hexdigest()
             count = -(-len(encoded) // PART_DATA)
             parts = (
                 {
@@ -400,6 +404,7 @@ class Session:
                     "id": part_id,
                     "n": n,
                     "of": count,
+                    "sum": digest,
                     "data": encoded[n * PART_DATA : (n + 1) * PART_DATA],
                 }
                 for n in range(count)
@@ -443,6 +448,9 @@ class Session:
             self.connected = True
         elif not self.connected:
             raise _Closed(f"a {_printable(kind)} frame came before hello")
+        if self._part_data and kind != "part":
+            # The sender queues the parts of a frame together, so a part is missing.
+            self._drop_parts("a part is missing")
         elif kind == "peers":
             _write_json(self.folder / PEERS_FILE, _inbound_peers(frame.get("peers")))
         elif kind == "msg":
@@ -466,40 +474,49 @@ class Session:
         self._write_link(connected=True)
 
     def _join(self, part: dict[str, Any]) -> dict[str, Any] | None:
-        """Add a part to the frame that arrives now, and return the frame once it is whole. A part
-        out of order drops the frame, as a damaged line between two parts does, and asks for a
-        resync."""
-        part_id, n, count, data = part.get("id"), part.get("n"), part.get("of"), part.get("data")
+        """Add a part to the frame that arrives now, and return the frame once it is whole."""
+        part_id, n, count = part.get("id"), part.get("n"), part.get("of")
+        digest, data = part.get("sum"), part.get("data")
+        if self._part_data and part_id != self._part_id:
+            self._drop_parts("a part is missing")
         if not (
             _matches(_PART_ID, part_id)
+            and _matches(_DIGEST, digest)
             and type(n) is int
             and type(count) is int
             and 0 <= n < count <= MAX_PARTS
+            and n == len(self._part_data)
+            and (n == 0 or digest == self._part_sum)
             and isinstance(data, str)
             and 0 < len(data) <= PART_DATA
-            and n == (len(self._part_data) if part_id == self._part_id else 0)
         ):
-            self._part_id, self._part_data = "", []
-            self._log(f"dropped a frame in parts: a part is missing or not valid ({_conditions()})")
-            self._ask_resync()
+            self._drop_parts("a part is missing or not valid")
             return None
         if n == 0:
-            self._part_id, self._part_data = str(part_id), []
+            self._part_id, self._part_sum = str(part_id), str(digest)
         self._part_data.append(data)
         if n < count - 1:
             return None
         encoded = "".join(self._part_data)
-        self._part_id, self._part_data = "", []
+        self._part_id, self._part_sum, self._part_data = "", "", []
+        # A damaged line can still be base64 of valid JSON.
+        if hashlib.sha256(encoded.encode()).hexdigest() != digest:
+            self._drop_parts("its content changed on the way")
+            return None
         try:
             whole = json.loads(base64.b64decode(encoded, validate=True))
         except ValueError as exc:
-            self._log(f"dropped a frame in parts: {exc} ({_conditions()})")
-            self._ask_resync()
+            self._drop_parts(str(exc))
             return None
         if not isinstance(whole, dict) or not whole:
-            self._ask_resync()
+            self._drop_parts("it is not a frame")
             return None
         return whole
+
+    def _drop_parts(self, reason: str) -> None:
+        self._part_id, self._part_sum, self._part_data = "", "", []
+        self._log(f"dropped a frame in parts: {reason} ({_conditions()})")
+        self._ask_resync()
 
     def _resync(self) -> None:
         """The other machine skipped a bad frame from here, which can be any frame. Send again

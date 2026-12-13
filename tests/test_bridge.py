@@ -3,6 +3,7 @@ from __future__ import annotations
 import base64
 import contextlib
 import fcntl
+import hashlib
 import io
 import json
 import os
@@ -824,9 +825,10 @@ def test_a_marked_line_that_is_not_a_frame_is_skipped(mesh: Mesh, me: Peer, far:
 
 def _part_lines(frame: dict[str, Any], part_id: str = "0" * 32) -> list[bytes]:
     encoded = base64.b64encode(json.dumps(frame).encode()).decode()
+    digest = hashlib.sha256(encoded.encode()).hexdigest()
     chunks = [encoded[i : i + bridge.PART_DATA] for i in range(0, len(encoded), bridge.PART_DATA)]
     parts = [
-        {"type": "part", "id": part_id, "n": n, "of": len(chunks), "data": data}
+        {"type": "part", "id": part_id, "n": n, "of": len(chunks), "sum": digest, "data": data}
         for n, data in enumerate(chunks)
     ]
     return [bridge.MARK + base64.b64encode(json.dumps(p).encode()) + b"\n" for p in parts]
@@ -864,6 +866,64 @@ def test_a_missing_part_drops_the_frame_and_asks_for_a_resync(
     assert (answer["id"], answer["outcome"]) == ("m2", "pending")
     assert far.session.error == ""
     assert "dropped a frame in parts" in (paths.bridge_dir(HOST) / bridge.LINK_LOG).read_text()
+
+
+def _dropped(far: FarSide) -> int:
+    """Frames in parts that the session dropped. Each one also asks for a resync; the order of
+    that request and an answer on the wire depends on the threads, so the test reads the state."""
+    session = far.session
+    assert session._resync_wanted or session._last_resync_sent > float("-inf")
+    return (paths.bridge_dir(HOST) / bridge.LINK_LOG).read_text().count("dropped a frame in parts")
+
+
+def test_a_frame_that_comes_before_the_last_part_drops_the_unfinished_frame(
+    mesh: Mesh, me: Peer, far: FarSide
+) -> None:
+    far.hello()
+    lines = _part_lines({"type": "msg", "message": _wire(body="x" * 3000)})
+    far.raw(b"".join(lines[:-1]))
+    answer = _msg_answer(far, _wire(id="m2", thread="m2"))
+    assert answer["id"] == "m2"
+    assert _dropped(far) == 1
+
+
+def test_a_new_frame_in_parts_drops_the_unfinished_one(mesh: Mesh, me: Peer, far: FarSide) -> None:
+    far.hello()
+    first = _part_lines({"type": "msg", "message": _wire(body="x" * 3000)}, "1" * 32)
+    second = _part_lines({"type": "msg", "message": _wire(id="m2", body="y" * 3000)}, "2" * 32)
+    far.raw(b"".join(first[:-1] + second))
+    assert far.next("ack")["id"] == "m2"
+    assert _dropped(far) == 1
+
+
+def test_a_frame_in_parts_whose_content_changed_is_dropped(
+    mesh: Mesh, me: Peer, far: FarSide
+) -> None:
+    far.hello()
+    lines = _part_lines({"type": "msg", "message": _wire(body="x" * 3000)})
+    part = json.loads(base64.b64decode(lines[1][len(bridge.MARK) :]))
+    # Valid base64 that decodes to valid JSON, as damage on the wire can give.
+    part["data"] = part["data"].replace("eHh4", "eXl5", 1)
+    lines[1] = bridge.MARK + base64.b64encode(json.dumps(part).encode()) + b"\n"
+    far.raw(b"".join(lines))
+    far.next("resync")
+    assert _dropped(far) == 1
+    answer = _msg_answer(far, _wire(id="m2", thread="m2"))
+    assert (answer["id"], answer["outcome"]) == ("m2", "pending")
+
+
+def test_the_longest_part_fits_on_the_wire() -> None:
+    part = {
+        "type": "part",
+        "id": "f" * 32,
+        "n": bridge.MAX_PARTS - 1,
+        "of": bridge.MAX_PARTS,
+        "sum": "f" * 64,
+        "data": "A" * bridge.PART_DATA,
+    }
+    assert (
+        len(bridge.MARK + base64.b64encode(json.dumps(part).encode()) + b"\n") <= bridge.WIRE_LIMIT
+    )
 
 
 def test_a_hello_in_parts_ends_the_connection(mesh: Mesh, far: FarSide) -> None:
