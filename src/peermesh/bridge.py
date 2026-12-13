@@ -119,6 +119,7 @@ _NAME = re.compile(r"[A-Za-z0-9_.-]{1,64}")
 _MSG_ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
 _PART_ID = re.compile(r"[0-9a-f]{32}")
 _DIGEST = re.compile(r"[0-9a-f]{64}")
+_PART_DATA = re.compile(rf"[A-Za-z0-9+/=]{{1,{PART_DATA}}}")
 _REPO = re.compile(r"[0-9a-f]{16}")
 _CAPABILITY = re.compile(r"[a-z_]{1,32}")
 # The fields of a peer list entry that every version sends.
@@ -437,6 +438,9 @@ class Session:
 
     def _handle(self, frame: dict[str, Any]) -> None:
         kind = frame.get("type")
+        if self._part_data and kind != "part":
+            # The sender queues the parts of a frame together, so a part is missing.
+            self._drop_parts("a part is missing")
         if kind == "hello":
             if frame.get("protocol") != PROTOCOL:
                 raise _Closed(
@@ -448,9 +452,6 @@ class Session:
             self.connected = True
         elif not self.connected:
             raise _Closed(f"a {_printable(kind)} frame came before hello")
-        if self._part_data and kind != "part":
-            # The sender queues the parts of a frame together, so a part is missing.
-            self._drop_parts("a part is missing")
         elif kind == "peers":
             _write_json(self.folder / PEERS_FILE, _inbound_peers(frame.get("peers")))
         elif kind == "msg":
@@ -487,14 +488,13 @@ class Session:
             and 0 <= n < count <= MAX_PARTS
             and n == len(self._part_data)
             and (n == 0 or digest == self._part_sum)
-            and isinstance(data, str)
-            and 0 < len(data) <= PART_DATA
+            and _matches(_PART_DATA, data)
         ):
             self._drop_parts("a part is missing or not valid")
             return None
         if n == 0:
             self._part_id, self._part_sum = str(part_id), str(digest)
-        self._part_data.append(data)
+        self._part_data.append(str(data))
         if n < count - 1:
             return None
         encoded = "".join(self._part_data)

@@ -887,6 +887,25 @@ def test_a_frame_that_comes_before_the_last_part_drops_the_unfinished_frame(
     assert _dropped(far) == 1
 
 
+def test_the_frame_after_an_unfinished_frame_is_handled(mesh: Mesh, me: Peer, far: FarSide) -> None:
+    far.hello()
+    lines = _part_lines({"type": "msg", "message": _wire(body="x" * 3000)})
+    far.raw(b"".join(lines[:-1]))
+    far.send({"type": "msg", "message": _wire(id="m2", thread="m2")})
+    assert far.next("ack")["id"] == "m2"
+    assert _dropped(far) == 1
+
+
+def test_a_part_with_data_that_is_not_base64_is_dropped(mesh: Mesh, me: Peer, far: FarSide) -> None:
+    far.hello()
+    part = {"type": "part", "id": "0" * 32, "n": 0, "of": 1, "sum": "0" * 64, "data": "\ud800"}
+    far.raw(bridge.MARK + base64.b64encode(json.dumps(part).encode()) + b"\n")
+    answer = _msg_answer(far, _wire(id="m2", thread="m2"))
+    assert (answer["id"], answer["outcome"]) == ("m2", "pending")
+    assert far.session.error == ""
+    assert _dropped(far) == 1
+
+
 def test_a_new_frame_in_parts_drops_the_unfinished_one(mesh: Mesh, me: Peer, far: FarSide) -> None:
     far.hello()
     first = _part_lines({"type": "msg", "message": _wire(body="x" * 3000)}, "1" * 32)
