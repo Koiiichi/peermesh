@@ -1,6 +1,19 @@
 # Changelog
 
-## Unreleased
+## 0.5.14 — 2026-12-12
+
+The bridge stays connected when the remote machine is busy. Frames longer than 1,000 bytes now go in parts, a damaged line no longer ends the connection, and `link.log` records each skipped line with the load of the machine.
+
+### Upgrade
+
+1. Pull: `git pull`. Only the bridge changed since 0.5.13: the hooks, the Codex rule and the `AGENTS.md` block are the same, so you don't need to run `peers install`.
+2. If you use the Codex plugin, run `codex plugin add peermesh@peermesh` to show the new version; its hooks and tools are unchanged.
+3. If you use the bridge, update peermesh on both machines before you restart it: the bridge protocol is now 2, and a machine on 0.5.13 or older refuses the connection. Then, from a terminal on the machine where you set up the bridge, run `peers bridge off`, and `peers bridge on <host>` for each host that was on. `off` marks each message that still waits as undelivered, so run it while `peers bridge status` shows 0 waiting for every host.
+
+### Known limits
+
+- A frame that fits on one line has no digest, as before. Damage to such a line that still decodes to valid JSON is not detected.
+- The cause of the damage in Session Manager is not known. The bridge avoids it by keeping each line shorter than one 1,024-byte piece.
 
 ### Fixed
 
