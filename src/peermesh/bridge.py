@@ -15,6 +15,8 @@ from __future__ import annotations
 import base64
 import contextlib
 import fcntl
+import functools
+import hashlib
 import json
 import os
 import queue
@@ -52,13 +54,23 @@ from peermesh.registry import (
 )
 from peermesh.service import AGENT_ENV, OUTBOX, RATE_LIMIT, RATE_WINDOW_S, THREAD_LIMIT, Mesh
 
-PROTOCOL = 1
+# 2: a frame longer than WIRE_LIMIT goes as parts. Version 1 reads a part as an unknown frame.
+PROTOCOL = 2
 # A message body is at most 8 KiB, and JSON can escape each byte of it in six.
 MAX_FRAME = 64 * 1024
 # A frame is one line of this mark and base64. Session Manager writes its own lines into the same
 # stream, and base64 holds no byte that a terminal acts on.
 MARK = b"PM1 "
 MAX_LINE = len(MARK) + (MAX_FRAME * 4) // 3 + 8
+# Session Manager passes input on in pieces of 1024 bytes. Under load it damaged the pieces after
+# the first one of a long line, so no line on the wire is as long as one piece.
+WIRE_LIMIT = 1000
+# Characters of a frame's base64 in one part. The part's own line stays within WIRE_LIMIT.
+PART_DATA = 560
+MAX_PARTS = (MAX_LINE + PART_DATA - 1) // PART_DATA
+# One resync request in this time. A resync sends the peer list again, and a list that arrives
+# damaged each time must not start a loop.
+RESYNC_GAP_S = 10.0
 MAX_PEERS = 256
 MAX_CAPABILITIES = 8
 # Later than any clock this code runs under. A bound on an int needs no conversion to float, and
@@ -73,8 +85,8 @@ ACK_WAIT_S = 45.0
 PACE_MARGIN_S = 60.0
 BACKOFF_MAX_S = 60.0
 WORKERS = 4
-# Frames that can wait for the writer. More means that the other machine stopped reading.
-MAX_QUEUED = 1024
+# Lines that can wait for the writer. More means that the other machine stopped reading.
+MAX_QUEUED = 4096
 # A Session Manager stream can lose a newline, which joins two frames into one bad line. More bad
 # lines than this in a row mean that the stream carries no frames at all.
 MAX_BAD_FRAMES = 8
@@ -91,6 +103,7 @@ AUTOSTART_FILE = "autostart.json"
 HOLD_FILE = "hold"
 MAX_LINK_LOG = 256 * 1024
 SESSION_DOCUMENT = "AWS-StartInteractiveCommand"
+SNAP_AGENT = "/snap/amazon-ssm-agent/current/meta/snap.yaml"
 REMOTE_PATH = "/usr/local/bin:/usr/bin:/bin"
 OOM_RESET = "echo 0 2>/dev/null >/proc/self/oom_score_adj; "
 SERVE_SOCKET = "serve.sock"
@@ -104,6 +117,9 @@ _LABEL = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,39}")
 _PEER_ID = re.compile(r"(claude|codex):[A-Za-z0-9_.-]{1,128}")
 _NAME = re.compile(r"[A-Za-z0-9_.-]{1,64}")
 _MSG_ID = re.compile(r"[A-Za-z0-9_-]{1,64}")
+_PART_ID = re.compile(r"[0-9a-f]{32}")
+_DIGEST = re.compile(r"[0-9a-f]{64}")
+_PART_DATA = re.compile(rf"[A-Za-z0-9+/=]{{1,{PART_DATA}}}")
 _REPO = re.compile(r"[0-9a-f]{16}")
 _CAPABILITY = re.compile(r"[a-z_]{1,32}")
 # The fields of a peer list entry that every version sends.
@@ -296,6 +312,15 @@ class Session:
         self._last_frame = clock()
         self._last_ping = 0.0
         self._last_peers = 0.0
+        # The parts of the frame that arrives now: its id, its digest, and the data so far.
+        self._part_id = ""
+        self._part_sum = ""
+        self._part_data: list[str] = []
+        # Set by the reader thread and cleared by the tick.
+        self._resync_wanted = False
+        self._last_resync_sent = float("-inf")
+        # Delivery threads send answers too, and the parts of two frames must not mix on the wire.
+        self._send_lock = threading.Lock()
         self._pool = ThreadPoolExecutor(max_workers=WORKERS)
 
     def run(self) -> None:
@@ -353,29 +378,51 @@ class Session:
             except ValueError as exc:
                 bad += 1
                 # The length only: the line holds the text of messages.
-                self._log(f"skipped a bad frame of {len(line)} bytes: {exc}")
+                self._log(f"skipped a bad frame of {len(line)} bytes: {exc} ({_conditions()})")
                 if bad >= MAX_BAD_FRAMES:
                     self.error = f"{bad} bad frames in a row, the last: {exc}"
                     break
-                if self.connected:
-                    try:
-                        self._send({"type": "resync"})
-                    except _Closed as closed:
-                        self.error = str(closed)
-                        break
+                self._ask_resync()
                 continue
             bad = 0
             self._frames.put(frame)
         self._frames.put(None)
 
     def _send(self, frame: dict[str, Any]) -> None:
-        """Queue a frame. The writer thread does the write, so a far side that stops reading
-        cannot hold up the stop event or the silence limit."""
-        data = MARK + base64.b64encode(json.dumps(frame).encode()) + b"\n"
-        try:
-            self._outgoing.put_nowait(data)
-        except queue.Full:
-            raise _Closed(f"{self.host} stopped reading") from None
+        """Queue a frame, as parts when its line is longer than WIRE_LIMIT. The writer thread does
+        the write, so a far side that stops reading cannot hold up the stop event or the silence
+        limit."""
+        encoded = base64.b64encode(json.dumps(frame).encode()).decode()
+        if len(MARK) + len(encoded) + 1 <= WIRE_LIMIT:
+            lines = [MARK + encoded.encode() + b"\n"]
+        else:
+            part_id = uuid.uuid4().hex
+            digest = hashlib.sha256(encoded.encode()).hexdigest()
+            count = -(-len(encoded) // PART_DATA)
+            parts = (
+                {
+                    "type": "part",
+                    "id": part_id,
+                    "n": n,
+                    "of": count,
+                    "sum": digest,
+                    "data": encoded[n * PART_DATA : (n + 1) * PART_DATA],
+                }
+                for n in range(count)
+            )
+            lines = [MARK + base64.b64encode(json.dumps(p).encode()) + b"\n" for p in parts]
+        with self._send_lock:
+            for line in lines:
+                try:
+                    self._outgoing.put_nowait(line)
+                except queue.Full:
+                    raise _Closed(f"{self.host} stopped reading") from None
+
+    def _ask_resync(self) -> None:
+        """Ask the other machine to send again what it sent. The tick sends the request, at most
+        once in RESYNC_GAP_S."""
+        if self.connected:
+            self._resync_wanted = True
 
     def _write(self) -> None:
         while (data := self._outgoing.get()) is not None:
@@ -391,6 +438,9 @@ class Session:
 
     def _handle(self, frame: dict[str, Any]) -> None:
         kind = frame.get("type")
+        if self._part_data and kind != "part":
+            # The sender queues the parts of a frame together, so a part is missing.
+            self._drop_parts("a part is missing")
         if kind == "hello":
             if frame.get("protocol") != PROTOCOL:
                 raise _Closed(
@@ -410,12 +460,63 @@ class Session:
             self._on_ack(frame)
         elif kind == "outcome":
             self._on_outcome(frame)
+        elif kind == "part":
+            whole = self._join(frame)
+            if whole is not None:
+                if whole.get("type") in ("part", "hello"):
+                    raise _Closed(f"a {_printable(whole.get('type'))} frame came in parts")
+                self._handle(whole)
+                return
         elif kind == "resync":
             self._resync()
         elif kind == "bye":
             (self.folder / PEERS_FILE).unlink(missing_ok=True)
             raise _Closed(f"{self.host} turned the bridge off")
         self._write_link(connected=True)
+
+    def _join(self, part: dict[str, Any]) -> dict[str, Any] | None:
+        """Add a part to the frame that arrives now, and return the frame once it is whole."""
+        part_id, n, count = part.get("id"), part.get("n"), part.get("of")
+        digest, data = part.get("sum"), part.get("data")
+        if self._part_data and part_id != self._part_id:
+            self._drop_parts("a part is missing")
+        if not (
+            _matches(_PART_ID, part_id)
+            and _matches(_DIGEST, digest)
+            and type(n) is int
+            and type(count) is int
+            and 0 <= n < count <= MAX_PARTS
+            and n == len(self._part_data)
+            and (n == 0 or digest == self._part_sum)
+            and _matches(_PART_DATA, data)
+        ):
+            self._drop_parts("a part is missing or not valid")
+            return None
+        if n == 0:
+            self._part_id, self._part_sum = str(part_id), str(digest)
+        self._part_data.append(str(data))
+        if n < count - 1:
+            return None
+        encoded = "".join(self._part_data)
+        self._part_id, self._part_sum, self._part_data = "", "", []
+        # A damaged line can still be base64 of valid JSON.
+        if hashlib.sha256(encoded.encode()).hexdigest() != digest:
+            self._drop_parts("its content changed on the way")
+            return None
+        try:
+            whole = json.loads(base64.b64decode(encoded, validate=True))
+        except ValueError as exc:
+            self._drop_parts(str(exc))
+            return None
+        if not isinstance(whole, dict) or not whole:
+            self._drop_parts("it is not a frame")
+            return None
+        return whole
+
+    def _drop_parts(self, reason: str) -> None:
+        self._part_id, self._part_sum, self._part_data = "", "", []
+        self._log(f"dropped a frame in parts: {reason} ({_conditions()})")
+        self._ask_resync()
 
     def _resync(self) -> None:
         """The other machine skipped a bad frame from here, which can be any frame. Send again
@@ -528,6 +629,10 @@ class Session:
 
     def _tick(self) -> None:
         now = self.clock()
+        if self._resync_wanted and now - self._last_resync_sent >= RESYNC_GAP_S:
+            self._resync_wanted = False
+            self._last_resync_sent = now
+            self._send({"type": "resync"})
         self.mesh.expire_outbox(self.host)
         held: set[tuple[str, str]] = set()
         for item in self.mesh.outbox(self.host).waiting(OUTBOX):
@@ -1119,6 +1224,37 @@ def _restore_link(host: str, env: Mapping[str, str]) -> None:
 def _log_failure(host: str, failure: object, *, wait: bool = True) -> None:
     """Add a failed autostart to the log of `host`."""
     _log_line(host, f"{time.ctime()} autostart failed: {_printable(failure)}\n", wait=wait)
+
+
+def _conditions() -> str:
+    """The load average of this machine and the version of its Session Manager agent, which a
+    bad frame can depend on."""
+    try:
+        load = " ".join(f"{value:.2f}" for value in os.getloadavg())
+    except OSError:
+        load = "unknown"
+    return f"load {load}, SSM agent {_agent_version()}"
+
+
+@functools.cache
+def _agent_version() -> str:
+    try:
+        meta = Path(SNAP_AGENT).read_text(encoding="utf-8")
+    except OSError:
+        meta = ""
+    if match := re.search(r"^version:\s*'?([^'\s]+)", meta, re.MULTILINE):
+        return match.group(1)
+    agent = shutil.which("amazon-ssm-agent")
+    if agent is None:
+        return "none"
+    try:
+        result = subprocess.run(
+            [agent, "-version"], capture_output=True, text=True, timeout=5, check=False
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return "unknown"
+    found = re.search(r"\d+(\.\d+)+", result.stdout)
+    return found.group(0) if found else "unknown"
 
 
 def _log_line(host: str, line: str, *, wait: bool = True) -> None:

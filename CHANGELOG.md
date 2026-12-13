@@ -4,11 +4,18 @@
 
 ### Fixed
 
-- The bridge keeps its connection when a line from the other machine is not a frame, and skips that line. Session Manager can lose a newline under load, which joins two frames into one bad line, and each such line ended the connection: a busy bridge reconnected about 30 times in 8 minutes, and each message that crossed waited for a reconnect. The machine that skipped a line asks the other one to send again its peer list, each message without an answer and each open outcome, at once and not after the 45-second wait for an answer. A final outcome is not sent again. Eight bad lines in a row still end the connection. Both machines need this version: an older one ignores the request, and its messages then go again after the 45-second wait.
+- The bridge keeps its connection when a line from the other machine is not a frame, and skips that line. Session Manager can lose a newline under load, which joins two frames into one bad line, and each such line ended the connection: a busy bridge reconnected about 30 times in 8 minutes, and each message that crossed waited for a reconnect. The machine that skipped a line asks the other one to send again its peer list, each message without an answer and each open outcome, at once and not after the 45-second wait for an answer. A final outcome is not sent again. Eight bad lines in a row still end the connection.
+- The bridge no longer loses frames longer than 1,024 bytes when the remote machine is busy. Session Manager passes input on in pieces of 1,024 bytes, and under load it damaged every piece after the first one: a peer list of more than 1 KB failed about every 15 seconds and reconnected the bridge about once a minute, while each shorter frame arrived. Now no line on the wire is longer than 1,000 bytes. A longer frame goes as parts that the other machine joins and checks against a SHA-256 digest of the whole frame. A frame with a missing part, or whose content changed on the way, is dropped and asked for again.
+- A peer list that arrives damaged each time no longer starts a loop of resends. A machine asks the other one to send again at most once in 10 seconds, and a request in that time waits for its end.
+
+### Changed
+
+- The bridge protocol is now version 2. Both machines need this version: a machine on an older version refuses the connection and records `protocol 2 on <host>, 1 here; install the same peermesh version on both machines` in its `link.log`.
 
 ### Added
 
 - `link.log` on each machine records each skipped line, with its length and the reason but not its text, and the reason each connection ended. The link file kept only the last reason, which the next connection cleared.
+- Each skipped line and each dropped frame in `link.log` also records the load average of the machine and the version of its Session Manager agent (`none` on a machine without one), because the damage came with high load.
 
 ## 0.5.13 — 2026-12-08
 
