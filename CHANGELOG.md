@@ -1,6 +1,19 @@
 # Changelog
 
-## Unreleased
+## 0.5.15 — 2026-12-16
+
+A running Claude session whose inbox socket file was removed gets its requests and replies again, at its next prompt or tool call, and peermesh no longer refuses them.
+
+### Upgrade
+
+1. Pull: `git pull`. Only the delivery code changed since 0.5.14: the hooks, the Codex rule and the `AGENTS.md` block are the same, so you don't need to run `peers install`.
+2. If you use the Codex plugin, run `codex plugin add peermesh@peermesh` to show the new version; its hooks and tools are unchanged.
+3. If you use the bridge, the bridge protocol is still 2, so a machine on 0.5.14 and a machine on 0.5.15 connect. Only the machine that receives a message decides whether to hold it, so update the machine whose sessions lose their sockets.
+
+### Known limits
+
+- A held message does not start a turn of an idle session. The session reads it at its next prompt or tool call. A restart of the session makes a new socket.
+- If the receiving process crashes between the `pending` record and the inbox write, and the session then ends, a resend over the bridge can put the message in an inbox that no session reads. A normal send has the same window.
 
 ### Fixed
 

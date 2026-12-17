@@ -644,7 +644,7 @@ wheels = [
 
 [[package]]
 name = "peermesh"
-version = "0.5.14"
+version = "0.5.15"
 source = { editable = "." }
 dependencies = [
     { name = "mcp" },
