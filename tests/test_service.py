@@ -506,6 +506,47 @@ def test_a_missing_socket_refuses_when_the_inbox_cannot_be_written(
     assert world.mesh.ledger.find(res.msg_id)["outcome"] == "refused"
 
 
+@pytest.mark.parametrize("change", ["retired", "replaced"])
+def test_a_missing_socket_refuses_when_the_registration_changed_during_the_send(
+    world: World, monkeypatch: pytest.MonkeyPatch, change: str
+) -> None:
+    target = world.peers["cb"]
+    target.capabilities = ["inbox"]
+    world.mesh.registry.put(target)
+    refusal = Outcome("refused", "peer offline", offline=True)
+
+    def end_during_send(peer: Peer, rendered: str, msg: Message) -> Outcome:
+        # A SessionEnd hook, or a new registration, wins the race to the ledger lock.
+        if change == "retired":
+            world.mesh.registry.remove(peer.id)
+        else:
+            world.mesh.registry.put(
+                Peer(**{**vars(world.mesh.registry.get(peer.id)), "generation": "new"})
+            )
+        return refusal
+
+    monkeypatch.setattr(world.claude, "deliver", end_during_send)
+    [res] = world.mesh.send(world.peers["ca"], "claude-b", "Tests pass.", "request")
+    assert res.status == "refused" and world.mesh.inbox.waiting("claude:B") == []
+
+
+def test_a_held_message_is_recorded_before_its_inbox_file(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    target = world.peers["cb"]
+    target.capabilities = ["inbox"]
+    world.mesh.registry.put(target)
+    world.claude.outcome = Outcome("refused", "peer offline", offline=True)
+    order: list[str] = []
+    append, put = world.mesh.ledger.append, world.mesh.inbox.put
+    monkeypatch.setattr(
+        world.mesh.ledger, "append", lambda e: (order.append(str(e["outcome"])), append(e))
+    )
+    monkeypatch.setattr(world.mesh.inbox, "put", lambda i, r: (order.append("inbox"), put(i, r)))
+    world.mesh.send(world.peers["ca"], "claude-b", "Tests pass.", "request")
+    assert order[-2:] == ["pending", "inbox"]
+
+
 def test_ledger_write_failure_is_reported(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
     def boom(entry: object) -> None:
         raise OSError("disk full")
