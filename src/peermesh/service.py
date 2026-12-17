@@ -84,6 +84,12 @@ PROMPT_NOTE = (
     "The session waits for its user at a prompt. The message waits, and the session reads it "
     "after the user answers."
 )
+# Something removed the socket file while Claude Code still listens on it, for example a cleanup
+# of the session's temporary folder. Claude Code does not make it again while the session runs.
+SOCKET_GONE_NOTE = (
+    "The inbox socket of the session does not accept connections, and its process runs. The "
+    "message waits, and the session reads it at its next tool call or prompt."
+)
 PAUSED_NOTE = (
     "The Claude app paused this idle session to free memory. The message waits, and the "
     "session reads it at its next prompt after the app runs it again. peermesh cannot run it; "
@@ -827,18 +833,48 @@ class Mesh:
             tools=target.has_tools,
         )
         outcome = self.transports[target.runtime].deliver(target, rendered, msg)
-        if outcome.offline and _ended(target):
+        ended = outcome.offline and _ended(target)
+        if ended:
             # The record ends only if it is still the registration that the send tried.
             self.retire(target.id, target)
         entry = {"id": msg.id, "outcome": outcome.status, "note": outcome.note, "at": self.clock()}
         try:
             with self.ledger.locked():
+                if outcome.offline and not ended and self._hold(target, msg):
+                    return SendResult(msg.id, target.name, "pending", SOCKET_GONE_NOTE)
                 self.ledger.append(entry)
         except OSError:
             return SendResult(
                 msg.id, target.name, outcome.status, "submitted, not recorded, do not resend"
             )
         return SendResult(msg.id, target.name, outcome.status, outcome.note)
+
+    def _hold(self, target: Peer, msg: Message) -> bool:
+        """Put msg in the inbox of a running session whose socket refused it, for its hooks to
+        deliver, and record it as pending. False when the session runs no inbox hooks, when its
+        registration changed after the send, or when the inbox cannot be written. The caller
+        holds the ledger lock, under which a SessionEnd hook retires a registration."""
+        if "inbox" not in target.capabilities:
+            return False
+        try:
+            fresh = self.registry.read(target.id)
+        except UnreadableRecord:
+            return False
+        if fresh is None or not _same(fresh, target):
+            return False
+        # The ledger is written first, as in `_admit`: a pending record with no file is one that
+        # a resend over the bridge repairs.
+        self.ledger.append(
+            {"id": msg.id, "outcome": "pending", "note": SOCKET_GONE_NOTE, "at": self.clock()}
+        )
+        try:
+            self.inbox.put(
+                target.id,
+                msg.to_json() | {"rendered": render([msg], target.runtime, tools=target.has_tools)},
+            )
+        except OSError:
+            return False
+        return True
 
     def take_waiting(self, peer: Peer) -> list[Waiting]:
         """Claim the inbox of peer. The caller holds the ledger lock."""

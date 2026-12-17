@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- A request or a reply to an idle Claude session whose inbox socket file was removed now waits in the inbox, and the session gets it at its next prompt or tool call. Before, peermesh refused it as `peer offline` while the session still ran. A cleanup of the session's temporary folder can remove that file, and Claude Code did not make it again while the session ran. A session whose process has ended is still refused, and a session without the peermesh hooks is still refused.
+
 ## 0.5.14 — 2026-12-12
 
 The bridge stays connected when the remote machine is busy. Frames longer than 1,000 bytes now go in parts, a damaged line no longer ends the connection, and `link.log` records each skipped line with the load of the machine.
