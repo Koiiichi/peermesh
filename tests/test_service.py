@@ -469,6 +469,43 @@ def test_a_refusing_socket_of_a_running_process_keeps_the_record(world: World) -
     assert world.mesh.registry.get("claude:B") is not None
 
 
+def test_a_missing_socket_of_a_running_session_holds_the_message_for_a_hook(
+    world: World,
+) -> None:
+    target = world.peers["cb"]
+    target.capabilities = ["inbox"]
+    world.mesh.registry.put(target)
+    world.claude.outcome = Outcome("refused", "peer offline", offline=True)
+    [res] = world.mesh.send(world.peers["ca"], "claude-b", "Tests pass.", "request")
+    assert res.status == "pending" and res.note == service.SOCKET_GONE_NOTE
+    [held] = world.mesh.inbox.waiting("claude:B")
+    assert held.id == res.msg_id
+    assert world.mesh.ledger.find(res.msg_id)["outcome"] == "pending"
+
+
+def test_a_missing_socket_refuses_when_no_hook_reads_the_inbox(world: World) -> None:
+    world.claude.outcome = Outcome("refused", "peer offline", offline=True)
+    [res] = world.mesh.send(world.peers["ca"], "claude-b", "Tests pass.", "request")
+    assert res.status == "refused" and world.mesh.inbox.waiting("claude:B") == []
+
+
+def test_a_missing_socket_refuses_when_the_inbox_cannot_be_written(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    target = world.peers["cb"]
+    target.capabilities = ["inbox"]
+    world.mesh.registry.put(target)
+    world.claude.outcome = Outcome("refused", "peer offline", offline=True)
+
+    def fail(peer_id: str, record: object) -> None:
+        raise OSError("disk full")
+
+    monkeypatch.setattr(world.mesh.inbox, "put", fail)
+    [res] = world.mesh.send(world.peers["ca"], "claude-b", "Tests pass.", "request")
+    assert res.status == "refused" and res.note == "peer offline"
+    assert world.mesh.ledger.find(res.msg_id)["outcome"] == "refused"
+
+
 def test_ledger_write_failure_is_reported(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
     def boom(entry: object) -> None:
         raise OSError("disk full")

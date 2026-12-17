@@ -84,6 +84,12 @@ PROMPT_NOTE = (
     "The session waits for its user at a prompt. The message waits, and the session reads it "
     "after the user answers."
 )
+# Something removed the socket file while Claude Code still listens on it, for example a cleanup
+# of the session's temporary folder. Claude Code does not make it again while the session runs.
+SOCKET_GONE_NOTE = (
+    "The inbox socket of the session does not accept connections, and its process runs. The "
+    "message waits, and the session reads it at its next tool call or prompt."
+)
 PAUSED_NOTE = (
     "The Claude app paused this idle session to free memory. The message waits, and the "
     "session reads it at its next prompt after the app runs it again. peermesh cannot run it; "
@@ -827,18 +833,37 @@ class Mesh:
             tools=target.has_tools,
         )
         outcome = self.transports[target.runtime].deliver(target, rendered, msg)
-        if outcome.offline and _ended(target):
+        status: str = outcome.status
+        note = outcome.note
+        ended = outcome.offline and _ended(target)
+        if ended:
             # The record ends only if it is still the registration that the send tried.
             self.retire(target.id, target)
-        entry = {"id": msg.id, "outcome": outcome.status, "note": outcome.note, "at": self.clock()}
         try:
             with self.ledger.locked():
-                self.ledger.append(entry)
+                # Under the lock, no hook takes the message before the ledger records it.
+                if outcome.offline and not ended and self._hold(target, msg):
+                    status, note = "pending", SOCKET_GONE_NOTE
+                self.ledger.append(
+                    {"id": msg.id, "outcome": status, "note": note, "at": self.clock()}
+                )
         except OSError:
-            return SendResult(
-                msg.id, target.name, outcome.status, "submitted, not recorded, do not resend"
+            return SendResult(msg.id, target.name, status, "submitted, not recorded, do not resend")
+        return SendResult(msg.id, target.name, status, note)
+
+    def _hold(self, target: Peer, msg: Message) -> bool:
+        """Put msg in the inbox of a running session whose socket refused it, for its hooks to
+        deliver. False when the session runs no inbox hooks or the inbox cannot be written."""
+        if "inbox" not in target.capabilities:
+            return False
+        try:
+            self.inbox.put(
+                target.id,
+                msg.to_json() | {"rendered": render([msg], target.runtime, tools=target.has_tools)},
             )
-        return SendResult(msg.id, target.name, outcome.status, outcome.note)
+        except OSError:
+            return False
+        return True
 
     def take_waiting(self, peer: Peer) -> list[Waiting]:
         """Claim the inbox of peer. The caller holds the ledger lock."""
