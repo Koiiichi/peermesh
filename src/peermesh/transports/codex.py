@@ -105,9 +105,13 @@ def _turn_event(line: bytes) -> tuple[str | None, object]:
     if not isinstance(record, dict) or record.get("type") != "event_msg":
         return None, None
     payload = record.get("payload")
-    if not isinstance(payload, dict) or payload.get("type") not in _TURN_EVENTS:
+    if not isinstance(payload, dict):
         return None, None
-    return payload["type"], payload.get("reason")
+    kind = payload.get("type")
+    # A list or an object is not hashable, and this runs after `codex queue` took the message.
+    if not isinstance(kind, str) or kind not in _TURN_EVENTS:
+        return None, None
+    return kind, payload.get("reason")
 
 
 def daemon_socket() -> Path:
