@@ -656,3 +656,11 @@ def test_no_turn_event_in_the_last_8_mib_reads_as_not_interrupted(tmp_path: Path
 def test_a_turn_event_type_that_is_not_a_string_is_skipped(tmp_path: Path) -> None:
     rollout = _rollout(tmp_path / "r.jsonl", {"type": "task_started"}, ABORTED, {"type": ["x"]})
     assert codex.interrupted(rollout)
+
+
+def test_a_rollout_line_nested_past_the_recursion_limit_is_skipped(tmp_path: Path) -> None:
+    rollout = tmp_path / "r.jsonl"
+    _rollout(rollout, {"type": "task_started"}, ABORTED)
+    with rollout.open("a") as out:
+        out.write('{"type": "event_msg", "payload": ' + "[" * 100000 + "]" * 100000 + "}\n")
+    assert codex.interrupted(str(rollout))

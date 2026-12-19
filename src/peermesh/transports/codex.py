@@ -100,7 +100,7 @@ def _turn_event(line: bytes) -> tuple[str | None, object]:
         return None, None
     try:
         record = json.loads(line)
-    except ValueError:
+    except (ValueError, RecursionError):
         return None, None
     if not isinstance(record, dict) or record.get("type") != "event_msg":
         return None, None
