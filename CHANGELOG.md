@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- A message to a Codex session whose last turn was interrupted now returns `queued` with a note, not `delivered`. Codex keeps queued messages while a thread is interrupted, and only a turn from the terminal input releases them, so the message did not start a turn as `delivered` said. The note tells the sender to type one message in that session's terminal and not to send the message again. peermesh reads the interrupt from the session's rollout file. A session without a readable rollout file gets the old result.
+
 ## 0.5.15 — 2026-12-16
 
 A running Claude session whose inbox socket file was removed gets its requests and replies again, at its next prompt or tool call, and peermesh no longer refuses them.
