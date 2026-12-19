@@ -955,7 +955,7 @@ class Mesh:
         else:
             outcome = str(record.get("outcome", ""))
             state = STATES.get(outcome, outcome)
-        return {
+        result: dict[str, Any] = {
             "id": msg_id,
             "to": record.get("to_name"),
             "kind": record.get("kind"),
@@ -966,6 +966,11 @@ class Mesh:
                 for r in replies
             ],
         }
+        # A delivery note can say that the peer holds the message until a person acts, as
+        # Codex does for an interrupted thread. A reply shows that the peer has it.
+        if not replies and record.get("note"):
+            result["note"] = str(record["note"])
+        return result
 
 
 def accepts_short_ids(receiver: Peer) -> bool:

@@ -129,7 +129,7 @@ _ANSWERS = ("pending", "queued", "delivered", "refused", "sending", "injected", 
 _OPEN = ("pending", "queued", "sending")
 # What can follow an answer. A refusal cannot: it would drop the message from the history that
 # the loop limit reads.
-_LATE = ("delivered", "injected", "undelivered")
+_LATE = ("delivered", "queued", "injected", "undelivered")
 _AGENT_ENV = AGENT_ENV
 # All that a link started by a session start takes from that session. The link outlives the
 # session, so it must not keep its identity or its AWS credentials.

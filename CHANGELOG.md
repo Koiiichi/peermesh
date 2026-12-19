@@ -4,7 +4,9 @@
 
 ### Fixed
 
-- A message to a Codex session whose last turn was interrupted now returns `queued` with a note, not `delivered`. Codex keeps queued messages while a thread is interrupted, and only a turn from the terminal input releases them, so the message did not start a turn as `delivered` said. The note tells the sender to type one message in that session's terminal and not to send the message again. peermesh reads the interrupt from the session's rollout file. A session without a readable rollout file gets the old result.
+- A message to a Codex session whose last turn was interrupted now returns `queued` with a note, not `delivered`. Codex keeps queued messages while a thread is interrupted, and only a turn from the terminal input releases them, so the message did not start a turn as `delivered` said. The note tells the sender to type one message in that session's terminal and not to resend. peermesh reads the interrupt from the session's rollout file. A session without a readable rollout file gets the old result.
+- `peers track` and `peers_track` show the delivery note of a message until the peer replies, so a sender sees that Codex holds a message.
+- Over the bridge, a message that first waited as `pending` and then went to Codex as `queued` now shows `queued` on the sending machine. Before, the sending machine ignored the later `queued` and kept `pending`. Update both machines: a sending machine on an older version still ignores it.
 
 ## 0.5.15 — 2026-12-16
 

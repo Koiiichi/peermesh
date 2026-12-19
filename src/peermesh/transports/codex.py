@@ -63,7 +63,7 @@ _TAIL_LIMIT = 8 * 1024 * 1024
 INTERRUPTED_NOTE = (
     "Queued, but the Codex thread is interrupted. Codex starts no queued message until a turn "
     "starts from its terminal input. Type one message in the terminal of that session to release "
-    "the queue. Do not send this message again."
+    "the queue. Do not resend."
 )
 
 

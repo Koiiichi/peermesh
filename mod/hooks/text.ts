@@ -112,7 +112,8 @@ export function shortDir(dir: string): string {
 
 /**
  * True for a delivery note that a person must see: peermesh ends such a note with "Do not
- * resend" when a message can be with the peer although the send did not confirm it.
+ * resend" when a message can be with the peer although the send did not confirm it, or when
+ * the peer holds the message until a person acts.
  */
 export function warnsOfResend(note: string): boolean {
   return /do not resend/i.test(note)

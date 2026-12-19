@@ -586,6 +586,8 @@ def test_codex_queue_to_an_interrupted_thread_is_queued_with_a_note(
     outcome = _codex().deliver(b, "R", new_message(a, b, "hello"))
     assert outcome.status == "queued"
     assert "interrupted" in outcome.note and "terminal" in outcome.note
+    # The Claude Code mod shows a note that is not a refusal only when it says this.
+    assert "Do not resend" in outcome.note
     assert _log(stub_codex) == [{"argv": ["queue", "--thread", "t-1", "--message", "R"]}]
 
 
