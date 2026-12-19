@@ -1278,6 +1278,17 @@ def test_a_late_outcome_cannot_mark_a_sent_message_refused(
     )
 
 
+def test_a_late_queued_outcome_replaces_pending(mesh: Mesh, me: Peer, far: FarSide) -> None:
+    _show()
+    [res] = mesh.send(me, OTHER_NAME, "Tests pass.", "request")
+    far.hello()
+    far.next("msg")
+    far.send({"type": "ack", "id": res.msg_id, "outcome": "pending", "note": ""})
+    far.send({"type": "outcome", "id": res.msg_id, "outcome": "queued", "note": "Held."})
+    _until(lambda: mesh.ledger.find(str(res.msg_id))["outcome"] == "queued")
+    assert mesh.track(str(res.msg_id))["note"] == "Held."
+
+
 def test_the_connection_closes_after_silence_and_peers_go_offline(
     mesh: Mesh, me: Peer, monkeypatch: pytest.MonkeyPatch
 ) -> None:

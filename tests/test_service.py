@@ -16,7 +16,7 @@ from peermesh.errors import PeerError
 from peermesh.ledger import Ledger
 from peermesh.registry import Peer, Registry
 from peermesh.service import Mesh
-from peermesh.transports import Outcome
+from peermesh.transports import Outcome, codex
 
 
 @dataclass
@@ -835,3 +835,18 @@ def test_track_finds_a_short_id_in_a_home_that_cannot_be_written(world: World) -
         assert world.mesh.track(res.msg_id[:8])["id"] == res.msg_id
     finally:
         home.chmod(0o700)
+
+
+def test_track_shows_the_note_of_a_message_that_codex_holds(world: World) -> None:
+    world.codex.outcome = Outcome("queued", codex.INTERRUPTED_NOTE)
+    [res] = world.mesh.send(world.peers["ca"], "codex-a", "Please review cart.py", kind="request")
+    assert res.status == "queued" and res.msg_id is not None
+    assert world.mesh.track(res.msg_id)["note"] == codex.INTERRUPTED_NOTE
+
+
+def test_track_has_no_note_after_a_reply(world: World) -> None:
+    world.codex.outcome = Outcome("queued", codex.INTERRUPTED_NOTE)
+    [res] = world.mesh.send(world.peers["ca"], "codex-a", "Please review cart.py", kind="request")
+    assert res.msg_id is not None
+    world.mesh.reply(world.peers["xa"], res.msg_id, "Done.")
+    assert "note" not in world.mesh.track(res.msg_id)

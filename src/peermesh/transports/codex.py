@@ -52,6 +52,68 @@ def _start_folder(preferred: str | None = None) -> str:
     return "/"
 
 
+# The rollout events that start or end a turn. Codex starts no queued message while the newest of
+# them is an interrupt: its queue extension skips a thread in the Interrupted state until a turn
+# starts from the terminal input (codex-rs/ext/queue/src/service.rs).
+_TURN_EVENTS = frozenset({"task_started", "task_complete", "turn_aborted"})
+_TAIL_CHUNK = 65536
+# A long turn writes many events after its start; past this much of the file, give up.
+_TAIL_LIMIT = 8 * 1024 * 1024
+
+INTERRUPTED_NOTE = (
+    "Queued, but the Codex thread is interrupted. Codex starts no queued message until a turn "
+    "starts from its terminal input. Type one message in the terminal of that session to release "
+    "the queue. Do not resend."
+)
+
+
+def interrupted(rollout: str | None) -> bool:
+    """Whether the newest turn in the Codex rollout file `rollout` ended in an interrupt.
+
+    False when the file is missing or unreadable, or holds no turn event in its last 8 MiB.
+    """
+    if not rollout:
+        return False
+    try:
+        with open(rollout, "rb") as f:
+            size = end = f.seek(0, os.SEEK_END)
+            # The start of the earliest block read so far: a part of a line until the next block.
+            partial = b""
+            while end > 0 and size - end < _TAIL_LIMIT:
+                start = max(0, end - _TAIL_CHUNK)
+                f.seek(start)
+                lines = (f.read(end - start) + partial).split(b"\n")
+                partial = lines.pop(0) if start > 0 else b""
+                end = start
+                for line in reversed(lines):
+                    kind, reason = _turn_event(line)
+                    if kind is not None:
+                        return kind == "turn_aborted" and reason == "interrupted"
+    except OSError:
+        return False
+    return False
+
+
+def _turn_event(line: bytes) -> tuple[str | None, object]:
+    """The type and the reason of a turn event in one rollout line, or (None, None)."""
+    if b"event_msg" not in line:
+        return None, None
+    try:
+        record = json.loads(line)
+    except (ValueError, RecursionError):
+        return None, None
+    if not isinstance(record, dict) or record.get("type") != "event_msg":
+        return None, None
+    payload = record.get("payload")
+    if not isinstance(payload, dict):
+        return None, None
+    kind = payload.get("type")
+    # A list or an object is not hashable, and this runs after `codex queue` took the message.
+    if not isinstance(kind, str) or kind not in _TURN_EVENTS:
+        return None, None
+    return kind, payload.get("reason")
+
+
 def daemon_socket() -> Path:
     return paths.codex_home() / "app-server-control" / "app-server-control.sock"
 
@@ -372,6 +434,9 @@ class CodexTransport:
             # Codex reports a closed or archived thread this way; the record is stale.
             gone = "no rollout found" in detail
             return Outcome("refused", f"codex queue failed: {detail}", offline=gone)
+        if interrupted(target.transcript):
+            # The record can say idle or busy: an interrupt ends the turn without the Stop hook.
+            return Outcome("queued", INTERRUPTED_NOTE)
         if target.status == "idle":
             return Outcome("delivered", "queued; an idle thread starts a new turn")
         return Outcome("queued", "The peer reads the message at its next turn.")

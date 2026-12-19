@@ -334,6 +334,8 @@ def main(argv: list[str] | None = None) -> int:
                 f"msg {short_id(data['id'])} to {data['to']} [{data['kind']}]",
                 f"state: {data['state']}",
             ]
+            if data.get("note"):
+                lines.append(f"note: {data['note']}")
             lines += [f"  {h['outcome']} {h.get('via') or ''}".rstrip() for h in data["history"]]
             lines += [
                 f"  reply {short_id(r['id'])}{' done' if r['done'] else ''}"

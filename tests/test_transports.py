@@ -564,3 +564,105 @@ def test_daemon_that_does_not_upgrade_uses_the_proxy(
     msg = new_message(a, b, "stop", kind="request", urgency="now")
     outcome = _codex().deliver(b, "R", msg)
     assert outcome.status == "delivered" and [list(e) for e in _log(stub_codex)] == [["steer"]]
+
+
+def _rollout(path: Path, *events: dict[str, object]) -> str:
+    lines = [{"type": "session_meta", "payload": {"id": "t-1"}}]
+    lines += [{"type": "event_msg", "payload": event} for event in events]
+    path.write_text("".join(json.dumps(line) + "\n" for line in lines))
+    return str(path)
+
+
+STARTED = {"type": "task_started", "turn_id": "u-1"}
+COMPLETE = {"type": "task_complete", "turn_id": "u-1"}
+ABORTED = {"type": "turn_aborted", "turn_id": "u-2", "reason": "interrupted"}
+
+
+def test_codex_queue_to_an_interrupted_thread_is_queued_with_a_note(
+    make_peer: Callable[..., Peer], stub_codex: Path, tmp_path: Path
+) -> None:
+    rollout = _rollout(tmp_path / "r.jsonl", STARTED, COMPLETE, {"type": "task_started"}, ABORTED)
+    a, b = _pair(make_peer, status="idle", transcript=rollout)
+    outcome = _codex().deliver(b, "R", new_message(a, b, "hello"))
+    assert outcome.status == "queued"
+    assert "interrupted" in outcome.note and "terminal" in outcome.note
+    # The Claude Code mod shows a note that is not a refusal only when it says this.
+    assert "Do not resend" in outcome.note
+    assert _log(stub_codex) == [{"argv": ["queue", "--thread", "t-1", "--message", "R"]}]
+
+
+def test_codex_queue_to_a_busy_interrupted_thread_gets_the_same_note(
+    make_peer: Callable[..., Peer], stub_codex: Path, tmp_path: Path
+) -> None:
+    # An interrupt ends the turn without the Stop hook, so the record can still say busy.
+    rollout = _rollout(tmp_path / "r.jsonl", {"type": "task_started"}, ABORTED)
+    a, b = _pair(make_peer, status="busy", transcript=rollout)
+    outcome = _codex().deliver(b, "R", new_message(a, b, "hello"))
+    assert outcome.status == "queued" and "interrupted" in outcome.note
+
+
+@pytest.mark.parametrize(
+    "events",
+    [
+        (STARTED, COMPLETE),
+        (ABORTED, {"type": "task_started"}),
+        (ABORTED, {"type": "task_started"}, COMPLETE),
+        ({"type": "task_started"}, {"type": "turn_aborted", "reason": "replaced"}),
+        (),
+    ],
+)
+def test_codex_queue_to_a_thread_that_was_not_interrupted_is_delivered(
+    make_peer: Callable[..., Peer],
+    stub_codex: Path,
+    tmp_path: Path,
+    events: tuple[dict[str, object], ...],
+) -> None:
+    a, b = _pair(make_peer, status="idle", transcript=_rollout(tmp_path / "r.jsonl", *events))
+    assert _codex().deliver(b, "R", new_message(a, b, "hello")).status == "delivered"
+
+
+def test_codex_queue_without_a_readable_rollout_is_delivered(
+    make_peer: Callable[..., Peer], stub_codex: Path, tmp_path: Path
+) -> None:
+    for transcript in (None, str(tmp_path / "missing.jsonl")):
+        a, b = _pair(make_peer, status="idle", transcript=transcript)
+        assert _codex().deliver(b, "R", new_message(a, b, "hello")).status == "delivered"
+
+
+def test_the_interrupt_is_found_behind_a_long_tail(tmp_path: Path) -> None:
+    rollout = tmp_path / "r.jsonl"
+    _rollout(rollout, {"type": "task_started"}, ABORTED)
+    with rollout.open("a") as out:
+        for _ in range(3000):
+            out.write(json.dumps({"type": "event_msg", "payload": {"type": "token_count"}}) + "\n")
+    assert codex.interrupted(str(rollout))
+
+
+def test_a_line_cut_between_two_blocks_is_read_whole(tmp_path: Path) -> None:
+    rollout = tmp_path / "r.jsonl"
+    _rollout(rollout, {"type": "task_started"}, {**ABORTED, "pad": "x" * 70000})
+    assert codex.interrupted(str(rollout))
+
+
+def test_no_turn_event_in_the_last_8_mib_reads_as_not_interrupted(tmp_path: Path) -> None:
+    rollout = tmp_path / "r.jsonl"
+    _rollout(rollout, {"type": "task_started"}, ABORTED)
+    with rollout.open("a") as out:
+        out.write(
+            (json.dumps({"type": "event_msg", "payload": {"type": "token_count"}}) + "\n") * 150000
+        )
+    assert rollout.stat().st_size > 8 * 1024 * 1024
+    assert not codex.interrupted(str(rollout))
+
+
+def test_a_turn_event_type_that_is_not_a_string_is_skipped(tmp_path: Path) -> None:
+    rollout = _rollout(tmp_path / "r.jsonl", {"type": "task_started"}, ABORTED, {"type": ["x"]})
+    assert codex.interrupted(rollout)
+
+
+def test_a_rollout_line_nested_past_the_recursion_limit_is_skipped(tmp_path: Path) -> None:
+    rollout = tmp_path / "r.jsonl"
+    _rollout(rollout, {"type": "task_started"}, ABORTED)
+    with rollout.open("a") as out:
+        out.write('{"type": "event_msg", "payload": ' + "[" * 100000 + "]" * 100000 + "}\n")
+    assert codex.interrupted(str(rollout))
